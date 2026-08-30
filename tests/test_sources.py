@@ -151,17 +151,23 @@ def test_catalogue_can_split_stock_and_sector_generators():
     stock_names = set(sources.names(sources.STOCK_UNIVERSE))
     sector_names = set(sources.names(sources.SECTOR_UNIVERSE))
     factor_names = set(sources.names(sources.FACTOR_UNIVERSE))
+    arb_names = set(sources.names(sources.ARBITRAGE_UNIVERSE))
 
     assert stock_names
     assert sector_names == {sources.SECTOR_ROTATION}
     assert factor_names == {sources.FACTOR_INVESTING}
+    assert arb_names == {sources.PAIR_DISLOCATION, sources.SHARE_CLASS_SPREAD}
     assert stock_names.isdisjoint(sector_names)
     assert stock_names.isdisjoint(factor_names)
-    assert stock_names | sector_names | factor_names == set(sources.names())
+    assert stock_names.isdisjoint(arb_names)
+    assert (stock_names | sector_names | factor_names | arb_names
+            == set(sources.names()))
     assert sources.default_for(sources.STOCK_UNIVERSE) == sources.DEFAULT
     assert sources.default_for(sources.SECTOR_UNIVERSE) == sources.SECTOR_ROTATION
     # DEFAULT is a stock source, so the factor tab falls back to its only member.
     assert sources.default_for(sources.FACTOR_UNIVERSE) == sources.FACTOR_INVESTING
+    # And the arbitrage tab to its alphabetically first member.
+    assert sources.default_for(sources.ARBITRAGE_UNIVERSE) == sources.PAIR_DISLOCATION
 
 
 # --------------------------------------------------------------------------- #
@@ -330,6 +336,16 @@ def test_source_menu_filters_each_generator_tab(auth_client):
     ]
     assert all(entry["universe"] == sources.FACTOR_UNIVERSE
                for entry in factors["sources"])
+
+    arbitrage = auth_client.get(
+        "/api/theses/triage/sources?universe=arbitrage"
+    ).json()
+    assert arbitrage["default"] == sources.PAIR_DISLOCATION
+    assert {entry["name"] for entry in arbitrage["sources"]} == {
+        sources.PAIR_DISLOCATION, sources.SHARE_CLASS_SPREAD
+    }
+    assert all(entry["universe"] == sources.ARBITRAGE_UNIVERSE
+               for entry in arbitrage["sources"])
 
     invalid = auth_client.get("/api/theses/triage/sources?universe=commodities")
     assert invalid.status_code == 422

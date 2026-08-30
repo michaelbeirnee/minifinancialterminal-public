@@ -68,6 +68,7 @@
           <button class="navbtn" data-view="thesis">Thesis — Stocks</button>
           <button class="navbtn" data-view="thesis-sectors">Thesis — Sectors</button>
           <button class="navbtn" data-view="thesis-factors">Thesis — Factors</button>
+          <button class="navbtn" data-view="thesis-arb">Thesis — Arbitrage</button>
           <button class="navbtn" data-view="flagged">Flagged</button>
           <button class="navbtn" data-view="factors">Insights</button>
           <button class="navbtn" data-view="hedgefunds">Hedge Fund Viewer</button>
@@ -1361,6 +1362,51 @@
           </div>
           <div id="thf-msg" class="msg"></div>
           <div id="thf-list" class="tablewrap"><div class="empty">No factor theses yet.</div></div>
+        </div>
+      </section>
+
+      <!-- Arbitrage thesis generation -->
+      <section id="view-thesis-arb" class="view">
+        <h1>Thesis Generation — Arbitrage</h1>
+        <p class="lede">Relative-value spreads with a stated reason to exist — two share classes
+          of one issuer, or two companies whose relationship is disclosed in an SEC filing —
+          measured against their own history. Nothing here is risk-free arbitrage: no mechanism
+          forces any of these spreads closed, so a dislocation is a queue of spreads to explain,
+          never a convergence trade.</p>
+
+        <div class="panel">
+          <div class="panel-h">SPREAD CANDIDATES
+            <span id="tha-cand-note" class="panel-note">loading arbitrage idea sources…</span>
+          </div>
+          <div class="row">
+            <select id="tha-source"></select>
+            <button id="tha-run" class="primary">Scan the spreads</button>
+          </div>
+          <div class="row" id="tha-params"></div>
+          <div id="tha-cand-warn"></div>
+          <div id="tha-cands" class="tablewrap"><div class="empty">Choose an arbitrage idea source,
+            then press “Scan the spreads”. The share-class scan is quick; the disclosed-link pair
+            funnel reads EDGAR and can take minutes on a cold cache.</div></div>
+        </div>
+
+        <div class="panel">
+          <div class="panel-h">AI TRIAGE — DISLOCATION OR REGIME CHANGE?
+            <span class="panel-note">one model call over the candidates · must say why the spread moved and what would show it re-rated for good</span>
+          </div>
+          <div class="row">
+            <button id="tha-triage-run" class="primary" disabled>Triage the candidates</button>
+            <span id="tha-triage-note" class="panel-note" style="margin-left:0">checking availability…</span>
+          </div>
+          <div id="tha-triage"></div>
+        </div>
+
+        <div class="panel">
+          <div class="panel-h">MY ARBITRAGE THESES
+            <span class="panel-note">drafts retain the source, both legs, frozen evidence and live falsifiers</span>
+            <button id="tha-refresh" class="ghost panel-btn">Refresh</button>
+          </div>
+          <div id="tha-msg" class="msg"></div>
+          <div id="tha-list" class="tablewrap"><div class="empty">No arbitrage theses yet.</div></div>
         </div>
       </section>
 

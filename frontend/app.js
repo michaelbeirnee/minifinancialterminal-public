@@ -302,6 +302,7 @@ document.querySelectorAll(".navbtn").forEach((b) => {
     if (b.dataset.view === "thesis") loadThesisView();
     if (b.dataset.view === "thesis-sectors") loadSectorThesisView();
     if (b.dataset.view === "thesis-factors") loadFactorThesisView();
+    if (b.dataset.view === "thesis-arb") loadArbThesisView();
     if (b.dataset.view === "flagged") loadFlaggedView();
     if (b.dataset.view === "modeling") loadModelingView();
     if (b.dataset.view === "assets") loadAssets();
@@ -10497,6 +10498,9 @@ function thBindOnce() {
   $("thf-run").onclick = thfRunCandidates;
   $("thf-triage-run").onclick = thfTriageRun;
   $("thf-refresh").onclick = thfLoadTheses;
+  $("tha-run").onclick = thaRunCandidates;
+  $("tha-triage-run").onclick = thaTriageRun;
+  $("tha-refresh").onclick = thaLoadTheses;
 
   $("th-create").onclick = async () => {
     const title = $("th-new-title").value.trim();
@@ -11809,3 +11813,272 @@ function renderNlpRun(d) {
 
 $("sn-run").onclick = snRun;
 $("sn-symbol").onkeydown = (ev) => { if (ev.key === "Enter") snRun(); };
+
+// ---------- arbitrage thesis generation ----------
+// Same shape as the sector and factor workspaces: the source registry owns the
+// split, so this module is a picker over universe="arbitrage" plus the shared
+// triage flow. Another arbitrage funnel registered server-side shows up here
+// unchanged.
+let thaLoaded = false;
+let thaSources = null;
+
+async function loadArbThesisView() {
+  if (thaLoaded) return;
+  thaLoaded = true;
+  await thaLoadSources();
+  thaLoadTheses();
+  thaTriageStatus();
+}
+
+function thaSource() {
+  if (!thaSources) return null;
+  return thaSources.sources.find((s) => s.name === $("tha-source").value) || null;
+}
+
+async function thaLoadSources() {
+  try {
+    thaSources = await api("/api/theses/triage/sources?universe=arbitrage");
+  } catch (e) {
+    $("tha-cand-note").textContent = e.message;
+    return;
+  }
+  $("tha-source").innerHTML = thaSources.sources.map((s) =>
+    `<option value="${escapeHtml(s.name)}"${s.name === thaSources.default ? " selected" : ""}>${
+      escapeHtml(s.label)}</option>`).join("");
+  $("tha-source").onchange = thaRenderSource;
+  thaRenderSource();
+}
+
+function thaRenderSource() {
+  const src = thaSource();
+  if (!src) {
+    $("tha-cand-note").textContent = "No arbitrage idea sources are registered.";
+    return;
+  }
+  $("tha-cand-note").textContent = src.scope;
+  $("tha-params").innerHTML = Object.entries(src.params || {}).map(([name, spec]) => {
+    const id = `tha-p-${name}`;
+    const label = escapeHtml(name.replace(/_/g, " "));
+    const title = escapeHtml(spec.help || "");
+    if (spec.kind === "bool") {
+      return `<label class="panel-note" style="margin-left:0" title="${title}">
+        <input type="checkbox" id="${id}"${spec.default ? " checked" : ""} /> ${label}</label>`;
+    }
+    const bounds = (spec.min == null ? "" : ` min="${spec.min}"`) +
+                   (spec.max == null ? "" : ` max="${spec.max}"`);
+    return `<label class="panel-note" style="margin-left:0" title="${title}">${label}
+      <input type="${spec.kind === "str" ? "text" : "number"}" id="${id}" class="mono"
+        style="width:120px;margin-left:6px"
+        value="${spec.default == null ? "" : escapeHtml(String(spec.default))}"${bounds} /></label>`;
+  }).join("");
+  $("tha-cand-warn").innerHTML = "";
+  $("tha-cands").innerHTML = `<div class="empty">Press “Scan the spreads” to run this funnel.</div>`;
+}
+
+function thaParams() {
+  const src = thaSource();
+  const qs = new URLSearchParams();
+  if (!src) return qs;
+  qs.set("source", src.name);
+  for (const [name, spec] of Object.entries(src.params || {})) {
+    const el = $(`tha-p-${name}`);
+    if (!el) continue;
+    qs.set(name, spec.kind === "bool" ? String(el.checked) : el.value);
+  }
+  return qs;
+}
+
+async function thaTriageStatus() {
+  const note = $("tha-triage-note");
+  const btn = $("tha-triage-run");
+  try {
+    const s = await api("/api/theses/triage/status");
+    btn.disabled = !s.enabled;
+    note.textContent = s.enabled ? `model: ${s.model || "ready"}` : (s.reason || "switched off");
+  } catch (e) {
+    btn.disabled = true;
+    note.textContent = e.message;
+  }
+}
+
+//: Funnel fields that arrive as fractions of one and read as percentages.
+//: Covers both arbitrage funnels: the share-class premiums and moves, and the
+//: linked-pair recent moves. exposure_pct is already in percent units upstream.
+const THA_PERCENT_COLUMNS = new Set([
+  "premium_now", "premium_typical",
+  "rich_move", "cheap_move", "recent_move", "mover_move",
+]);
+
+function thaCell(column, value) {
+  if (value == null || value === "") return `<td class="dim"></td>`;
+  // Scales and ranks, not directions: percent-formatted but never signed red/green.
+  if (column === "percentile" || column === "premium_sigma") {
+    return `<td class="num">${fmtPct(value)}</td>`;
+  }
+  if (THA_PERCENT_COLUMNS.has(column)) {
+    return `<td class="num ${cls(value)}">${fmtPct(value, true)}</td>`;
+  }
+  return thCell(column, value);
+}
+
+async function thaRunCandidates() {
+  const src = thaSource();
+  if (!src) return;
+  const box = $("tha-cands");
+  box.innerHTML = `<div class="empty">Scanning… the pair funnel reads EDGAR and can take minutes on a cold cache.</div>`;
+  $("tha-cand-warn").innerHTML = "";
+  try {
+    // The funnel is a registry command, so it takes the source's params but
+    // not the source name itself.
+    const qs = thaParams();
+    qs.delete("source");
+    const d = await api(`/api/v1${src.command}?${qs}`);
+    if (d.warnings && d.warnings.length)
+      $("tha-cand-warn").innerHTML = `<div class="explain">${escapeHtml(d.warnings[0])}</div>`;
+    const rows = d.results || [];
+    if (!rows.length) { box.innerHTML = `<div class="empty">Nothing sits outside its history.</div>`; return; }
+
+    // Columns are whatever this source emitted — the scanner already decided
+    // what is worth showing, so a new funnel needs no table of its own.
+    const cols = Object.keys(rows[0]).filter((c) => c !== "action");
+    box.innerHTML = `<table><thead><tr>` +
+      cols.map((c) => `<th${typeof rows[0][c] === "number" ? ` class="num"` : ""}>${
+        escapeHtml(c.replace(/_/g, " "))}</th>`).join("") +
+      `</tr></thead><tbody>` +
+      rows.map((r) => `<tr class="clickrow" data-sym="${escapeHtml(r.symbol || "")}">` +
+        cols.map((c) => thaCell(c, r[c])).join("") + `</tr>`).join("") +
+      `</tbody></table>`;
+    box.querySelectorAll("tr.clickrow").forEach((tr) => {
+      if (!tr.dataset.sym) return;
+      tr.style.cursor = "pointer";
+      tr.onclick = () => openStock(tr.dataset.sym, "thesis-arb");
+    });
+  } catch (e) {
+    box.innerHTML = `<div class="empty">${escapeHtml(e.message)}</div>`;
+  }
+}
+
+async function thaTriageRun() {
+  const box = $("tha-triage");
+  const btn = $("tha-triage-run");
+  btn.disabled = true;
+  box.innerHTML = `<div class="empty">Running the funnel and asking whether each spread has an explanation… one call, but it reads every card.</div>`;
+  try {
+    const d = await api(`/api/theses/triage?${thaParams()}`, { method: "POST" });
+    thaRenderTriage(d);
+  } catch (e) {
+    box.innerHTML = `<div class="empty">${escapeHtml(e.message)}</div>`;
+  }
+  btn.disabled = false;
+}
+
+function thaRenderTriage(d) {
+  const box = $("tha-triage");
+  const cands = d.candidates || [];
+  if (!cands.length) {
+    box.innerHTML = `<div class="empty">${escapeHtml(
+      d.note || "The model promoted nothing — which is a valid answer.")}</div>`;
+    return;
+  }
+  const ran = thaSources && thaSources.sources.find((s) => s.name === d.source);
+  const srcTag = (leg) => leg.source === "world_knowledge"
+    ? `<span class="badge">needs verifying</span>` : `<span class="dim">from the data</span>`;
+  box.innerHTML =
+    `<div class="explain">${ran ? `<strong>${escapeHtml(ran.label)}</strong> · ` : ""}${
+      escapeHtml(d.disclaimer || "")}</div>` +
+    cands.map((c, i) => `
+      <div class="panel" style="margin-top:10px">
+        <div class="panel-h">
+          <span class="mono">${escapeHtml(c.symbol)}</span>
+          <span class="${c.promote ? "pos" : "dim"}" style="margin-left:10px">${
+            c.promote ? "PROMOTED" : "passed over"}</span>
+          <span class="${c.direction === "long" ? "pos" : c.direction === "short" ? "neg" : "dim"}"
+            style="margin-left:10px">${escapeHtml((c.direction || "neutral").toUpperCase())}</span>
+          <span class="panel-note">confidence ${escapeHtml(c.confidence || "?")} · regime-artifact risk ${
+            escapeHtml(c.calendar_artifact_risk || "?")}</span>
+          ${c.promote ? `<button class="ghost panel-btn" data-tha-dive="${i}">Deep dive → draft thesis</button>` : ""}
+        </div>
+        ${c.claim_sketch ? `<p class="explain">${escapeHtml(c.claim_sketch)}</p>` : ""}
+        <p class="explain dim">${escapeHtml(c.reason || "")}</p>
+        ${(c.legs || []).map((leg) => `
+          <div class="explain" style="margin:4px 0 0 12px">
+            • ${escapeHtml(leg.claim)} ${srcTag(leg)}
+            ${leg.rejected ? `<span class="neg"> — rejected: ${escapeHtml(leg.rejected)}</span>` : ""}
+            ${leg.if_absent ? `<div class="dim" style="margin-left:14px">if nothing found: ${
+              escapeHtml(leg.if_absent)}</div>` : ""}
+            ${(leg.verify_with || []).map((v) => `
+              <div class="mono dim" style="margin-left:14px">check: ${escapeHtml(v.path)}${
+                v.unknown_command ? ` <span class="neg">(not a real command)</span>` : ""} — ${
+                escapeHtml(v.expect || "")}</div>`).join("")}
+          </div>`).join("")}
+        <div class="msg" id="tha-dive-msg-${i}"></div>
+      </div>`).join("");
+  box.querySelectorAll("[data-tha-dive]").forEach((btn) => {
+    btn.onclick = () => thaDeepDive(cands[+btn.dataset.thaDive], +btn.dataset.thaDive, btn);
+  });
+}
+
+async function thaDeepDive(candidate, i, btn) {
+  const msg = $(`tha-dive-msg-${i}`);
+  btn.disabled = true;
+  msg.textContent = "Trying to refute each leg with live data…";
+  try {
+    const d = await api("/api/theses/deepdive?create_draft=true", {
+      method: "POST",
+      body: {
+        symbol: candidate.symbol,
+        direction: candidate.direction || "neutral",
+        idea_source: candidate.idea_source || (thaSource() && thaSource().name),
+        legs: candidate.legs || [],
+      },
+    });
+    if (d.draft_thesis_id) {
+      msg.innerHTML = `<span class="pos">Draft arbitrage thesis created</span> — ${
+        d.evidence_frozen || 0} evidence snapshot(s), ${d.checks_installed || 0} falsifier(s). ` +
+        `<button class="linkbtn" data-open-thesis="${d.draft_thesis_id}">Review the draft →</button>`;
+      msg.querySelector("[data-open-thesis]").onclick = () => thaOpenThesis(d.draft_thesis_id);
+      await thaLoadTheses();
+    } else {
+      msg.innerHTML = `<span class="dim">The model chose not to proceed:</span> ${
+        escapeHtml((d.dossier && d.dossier.summary) || "no summary")}`;
+    }
+  } catch (e) {
+    msg.textContent = e.message;
+  }
+  btn.disabled = false;
+}
+
+async function thaLoadTheses() {
+  const box = $("tha-list");
+  try {
+    const all = await api("/api/theses");
+    const sourceNames = new Set((thaSources && thaSources.sources || []).map((s) => s.name));
+    const rows = all.filter((t) => sourceNames.has(t.source));
+    if (!rows.length) {
+      box.innerHTML = `<div class="empty">No arbitrage theses yet — promote a spread above to create a draft.</div>`;
+      return;
+    }
+    box.innerHTML = `<table><thead><tr>
+        <th>Title</th><th>Leg</th><th>Direction</th><th>Status</th><th>Review by</th>
+      </tr></thead><tbody>` + rows.map((t) => `
+      <tr class="clickrow" data-id="${t.id}" style="cursor:pointer">
+        <td>${t.reviewed_at ? "" : `<span class="chip warn">draft</span> `}${escapeHtml(t.title)}</td>
+        <td class="mono">${escapeHtml(t.symbols || "")}</td>
+        <td class="${t.direction === "long" ? "pos" : t.direction === "short" ? "neg" : "dim"}">${
+          escapeHtml(t.direction || "neutral")}</td>
+        <td class="${TH_STATUS[t.status] || "dim"}">${escapeHtml(t.status)}</td>
+        <td class="mono dim">${t.review_by ? escapeHtml(String(t.review_by).slice(0, 10)) : "—"}</td>
+      </tr>`).join("") + `</tbody></table>`;
+    box.querySelectorAll("tr.clickrow").forEach((tr) => {
+      tr.onclick = () => thaOpenThesis(+tr.dataset.id);
+    });
+  } catch (e) {
+    box.innerHTML = `<div class="empty">${escapeHtml(e.message)}</div>`;
+  }
+}
+
+async function thaOpenThesis(id) {
+  document.querySelector('.navbtn[data-view="thesis"]').click();
+  await thShowThesis(id);
+  $("th-detail").scrollIntoView({ behavior: "smooth" });
+}

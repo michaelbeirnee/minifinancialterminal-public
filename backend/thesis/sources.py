@@ -63,15 +63,17 @@ PRICE_DISLOCATIONS = "price_dislocations"
 SECTOR_ROTATION = "sector_rotation"
 LINK_PROPAGATION = "link_propagation"
 PAIR_DISLOCATION = "pair_dislocation"
+SHARE_CLASS_SPREAD = "share_class_spread"
 FACTOR_INVESTING = "factor_investing"
 
 STOCK_UNIVERSE = "stocks"
 SECTOR_UNIVERSE = "sectors"
 FACTOR_UNIVERSE = "factors"
+ARBITRAGE_UNIVERSE = "arbitrage"
 
 #: Every generator tab, in display order. Endpoints validate against this so
 #: a new tab is one registry edit rather than one per route.
-UNIVERSES = (STOCK_UNIVERSE, SECTOR_UNIVERSE, FACTOR_UNIVERSE)
+UNIVERSES = (STOCK_UNIVERSE, SECTOR_UNIVERSE, FACTOR_UNIVERSE, ARBITRAGE_UNIVERSE)
 
 _TRUE = {"1", "true", "yes", "on", "y", "t"}
 
@@ -1245,6 +1247,7 @@ register(Source(
     # counterparties it names — for a supplier/customer pair, that is the same
     # sentence that admitted the pair, arriving a second time.
     skip_enrichments=("concentration",),
+    universe=ARBITRAGE_UNIVERSE,
     disclaimer=(
         "A dislocated or broken spread is a queue of pairs to explain, not a "
         "mean-reversion signal. The relationship that justified the pair is a "
@@ -1300,6 +1303,117 @@ register(Source(
         "years": Param("int", 4, 1, 10,
                        "How far back to look for a filing that discloses the link."),
         "limit": Param("int", 20, 1, 40, "Maximum candidate cards to send to triage."),
+    },
+))
+
+
+def _share_class_detail(row: Mapping[str, Any]) -> List[str]:
+    """The two classes, the premium against its own history, and the caveat if any.
+
+    The last line only appears when the table says the classes differ in more
+    than votes — for those pairs "same economic claim" is false, and a card
+    that omitted that would be inviting exactly the convergence read the
+    funnel's own warnings refuse.
+    """
+    half = row.get("half_life_days")
+    lines = [
+        "  classes: {} vs {} · {} — {} · parity {}:1".format(
+            row.get("cheap_leg", "?"), row.get("rich_leg", "?"),
+            row.get("issuer", "?"), row.get("classes") or "?",
+            row.get("parity", 1)),
+        "  premium: now {} vs {} typical (σ {}) · z {}σ · {} of {}d outside · "
+        "{} · percentile {}".format(
+            _percent(row.get("premium_now"), signed=True),
+            _percent(row.get("premium_typical"), signed=True),
+            _percent(row.get("premium_sigma")),
+            "{:+.1f}".format(row["z_now"])
+            if isinstance(row.get("z_now"), (int, float)) else "n/a",
+            row.get("days_outside", "?"), row.get("recent_days") or "?",
+            row.get("state") or "?",
+            _percent(row.get("percentile"))),
+        "  history: half-life {} · {} obs · recent move rich {} / cheap {} · "
+        "prices {}".format(
+            "{:.0f}d".format(half) if isinstance(half, (int, float)) else "none",
+            row.get("observations", "?"),
+            _percent(row.get("rich_move"), signed=True),
+            _percent(row.get("cheap_move"), signed=True),
+            row.get("prices_as_of", "?")),
+    ]
+    if row.get("caveat"):
+        lines.append("  caveat: {}".format(row["caveat"]))
+    return lines
+
+
+register(Source(
+    name=SHARE_CLASS_SPREAD,
+    automatic=True,
+    label="Share-class spreads (same issuer)",
+    scope=(
+        "Dual-class US listings of one issuer — two claims on the same "
+        "company, differing in votes and liquidity — whose class premium, "
+        "measured over the lookback with the recent window held out, now "
+        "sits at least the selected number of historical sigmas from that "
+        "pair's own typical premium. The relationship is the charter, so "
+        "nothing is fitted or discovered; the candidate is the cheap leg by "
+        "the convergence convention, and both legs are named on the card. "
+        "Direction-neutral."
+    ),
+    command="/arbitrage/share_class_spread",
+    artifact_rule=(
+        "The legs share a charter and the premium is still a price, not an "
+        "error. Five ways this funnel is wrong. (1) Almost no dual-class "
+        "structure carries a conversion right the public side can exercise, "
+        "so nothing forces the spread closed — 'arbitrage' here is a "
+        "convergence hope, and a premium can stay wrong for longer than any "
+        "position survives borrow cost. (2) The z-score measures distance "
+        "from the pair's own history, and voting premiums re-rate in regimes: "
+        "a control contest, an index add or delete, a buyback concentrated in "
+        "one line, or a controlling holder's estate planning moves the fair "
+        "premium itself, and a re-rated regime two sigmas from the old one is "
+        "not a dislocation. (3) The thin leg's price is the fragile one — a "
+        "spread against a class that trades by appointment is partly a "
+        "liquidity quote, and the days_outside count can be one seller. "
+        "(4) Some pairs differ in more than votes — where the card carries a "
+        "caveat line the classes are different economic claims and parity is "
+        "not even the right benchmark. (5) Selecting the widest spreads from "
+        "a small watched table means one or two pairs are near the gate by "
+        "chance in any window. Name the mechanism that moved the premium and "
+        "the evidence that would show a regime change rather than a "
+        "dislocation before promoting either leg."
+    ),
+    detail=_share_class_detail,
+    # Both legs are the same issuer: a customer-concentration line or a
+    # senator's trade in the ticker says nothing about the spread between the
+    # classes, and either would dress the card in unrelated corroboration.
+    skip_enrichments=("concentration", "congress"),
+    universe=ARBITRAGE_UNIVERSE,
+    disclaimer=(
+        "A class premium away from its own history is a queue of spreads to "
+        "explain, not a convergence trade. No conversion mechanism forces "
+        "these legs together, borrow and carry costs are invisible here, and "
+        "the typical premium is a description of the past, not fair value."
+    ),
+    params={
+        "symbols": Param("str", "", None, None,
+                         "Tickers to restrict the scan to the pairs they belong "
+                         "to; BRK finds BRK-A/BRK-B. Empty scans the whole table."),
+        "lookback_years": Param("int", 3, 1, 10,
+                                "Years of daily prices the premium history is "
+                                "measured over."),
+        "recent_days": Param("int", 63, 10, 250,
+                             "Trading days held out of the estimate and read "
+                             "against it. The z-score is the last of these."),
+        "min_obs": Param("int", 250, 120, 2500,
+                         "Overlapping trading days a pair needs before it is "
+                         "measured at all."),
+        "z_threshold": Param("float", 2.0, 0.5, 6.0,
+                             "How far, in historical sigmas, the premium must "
+                             "sit from its own history to be flagged."),
+        "include_within": Param("bool", False, None, None,
+                                "Also emit the pairs inside the threshold, so "
+                                "the whole watched table is visible."),
+        "limit": Param("int", 20, 1, 40,
+                       "Maximum candidate cards to send to triage."),
     },
 ))
 

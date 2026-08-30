@@ -315,13 +315,15 @@ sources     the menu of funnels; insider was the first, not the only
               /thesis/price_dislocations — large 1m drawdowns that need explaining
               /thesis/link_propagation   — selects on a disclosed relationship, not a company
               /thesis/pair_dislocation   — cointegration only where a filing joins the pair
+              /arbitrage/share_class_spread — one issuer, two classes; premium vs its own history
               /thesis/sector_rotation    — 11 sector ETFs ranked by 3m return vs SPY
+              /thesis/factor_investing   — residual alpha the style factors cannot explain
 ```
 
-Sixteen of those are stock funnels and one is a sector funnel; `Source.universe`
-is what splits them across the two generator tabs, and `GET /triage/sources?
+Fifteen of those are stock funnels; `Source.universe` splits the rest across
+the sector, factor and arbitrage generator tabs, and `GET /triage/sources?
 universe=stocks` is what each tab reads. The frontend renders whatever that
-endpoint describes, so registering the eighteenth needs no frontend change.
+endpoint describes, so registering the twentieth needs no frontend change.
 
 **Two of them select on an edge rather than a node.** Every other funnel here
 ranks companies by a property of the company. `/thesis/link_propagation` starts
@@ -355,6 +357,16 @@ sentence that admitted the pair is on the card, and the result reports how many
 pairs were tested so the reader can see how many chances the search had to fool
 them. Restricting the search to economically justified pairs is what keeps this
 from being data mining. See [docs/pair-dislocation.md](docs/pair-dislocation.md).
+
+**Both spread funnels live on their own Thesis — Arbitrage tab**
+(`universe="arbitrage"`), alongside `/arbitrage/share_class_spread`, which
+needs no search at all: its pair table is chartered — two share classes of one
+issuer — so the relationship is a legal fact rather than a fitted one, and the
+funnel only measures today's class premium against that pair's own historical
+premium, out of sample, emitting `stretched` and `compressed` readings with the
+cheap leg as the candidate. No conversion right forces any of these spreads
+closed, so every card and warning says what a z-score here is: a spread to
+explain, not a convergence trade.
 
 ```
 

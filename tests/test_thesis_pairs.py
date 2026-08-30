@@ -464,5 +464,6 @@ def test_pair_dislocation_is_registered_on_the_thesis_menu():
     assert "/thesis/pair_dislocation" in REGISTRY
     source = sources.get(sources.PAIR_DISLOCATION)
     assert source.command == "/thesis/pair_dislocation"
-    assert source.universe == sources.STOCK_UNIVERSE
+    # Statistical arbitrage lives on the arbitrage tab, not the stock one.
+    assert source.universe == sources.ARBITRAGE_UNIVERSE
     assert "concentration" in source.skip_enrichments
