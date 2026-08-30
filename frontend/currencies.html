@@ -1,0 +1,164 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1" />
+  <title>MFT — Currencies</title>
+  <link href="https://fonts.googleapis.com/css2?family=IBM+Plex+Sans:wght@400;500;600;700&family=IBM+Plex+Mono:wght@400;500;600&display=swap" rel="stylesheet" />
+  <link rel="stylesheet" href="/static/styles.css" />
+  <style>
+    /* The terminal's sidebar styles a <button>; this sheet also navigates
+       with plain links, which need the same dress. */
+    a.navbtn{display:block;text-decoration:none}
+  </style>
+  <script src="https://cdn.jsdelivr.net/npm/chart.js@4"></script>
+</head>
+<body>
+  <!-- The currencies sheet: a standalone page next to the terminal, sharing
+       its stylesheet and its localStorage session but none of its JS. -->
+  <div class="terminal">
+    <header class="topbar">
+      <div class="brand-mark"></div>
+      <div class="brand-block">
+        <div class="brand">MFT</div>
+        <div class="brand-sub">CURRENCIES</div>
+      </div>
+      <span class="spacer"></span>
+      <span id="who" class="who"></span>
+      <a href="/" class="ghost" style="text-decoration:none">Back to terminal</a>
+    </header>
+
+    <div class="shell">
+    <nav class="sidebar" aria-label="Sections">
+      <div class="nav-group" data-group="TERMINAL">
+        <div class="nav-group-label">TERMINAL</div>
+        <div class="nav-items">
+          <a class="navbtn" href="/">← Back to terminal</a>
+          <a class="navbtn" href="/#market">Markets</a>
+          <a class="navbtn" href="/#assets">Assets</a>
+          <a class="navbtn" href="/#news">News</a>
+          <a class="navbtn" href="/#portfolio">Portfolio</a>
+        </div>
+      </div>
+      <div class="nav-group" data-group="ON THIS SHEET">
+        <div class="nav-group-label">ON THIS SHEET</div>
+        <div class="nav-items">
+          <button class="navbtn active" data-fx-sec="fx-sec-majors">Major pairs</button>
+          <button class="navbtn" data-fx-sec="fx-sec-convert">Converter</button>
+          <button class="navbtn" data-fx-sec="fx-sec-history">Pair history</button>
+          <button class="navbtn" data-fx-sec="fx-sec-matrix">Cross-rate matrix</button>
+          <button class="navbtn" data-fx-sec="fx-sec-crosses">Cross rates</button>
+          <button class="navbtn" data-fx-sec="fx-sec-directory">Directory</button>
+        </div>
+      </div>
+    </nav>
+    <main class="content"><div class="container">
+
+      <h1>Currencies</h1>
+      <p class="lede" style="max-width:680px">The foreign-exchange basics on one sheet: the major pairs in their market convention, a converter, any pair's history, and the full cross-rate matrix. Live pair quotes come from Yahoo; everything built on daily fixings uses the ECB's 16:00 CET reference rates via Frankfurter — indicative rates, not tradeable prices.</p>
+
+      <div class="panel" id="fx-sec-majors">
+        <div class="panel-h">MAJOR PAIRS <span id="fx-mj-note" class="panel-note"></span></div>
+        <div id="fx-mj-warn" class="hintline"></div>
+        <div id="fx-mj-out" class="tablewrap"><div class="empty">Loading the majors from Yahoo…</div></div>
+        <div class="hintline">Quoted the way the market quotes them — EUR/USD is dollars per euro, USD/JPY is yen per dollar. Click a row to chart the pair below.</div>
+      </div>
+
+      <div class="panel" id="fx-sec-convert">
+        <div class="panel-h">CONVERTER <span id="fx-cv-note" class="panel-note"></span></div>
+        <div class="row wrap">
+          <input id="fx-cv-amount" placeholder="Amount" value="100" style="width:120px" inputmode="decimal">
+          <input id="fx-cv-from" placeholder="From — e.g. USD" value="USD" style="width:130px">
+          <button id="fx-cv-swap" class="ghost" title="Swap currencies">⇄</button>
+          <input id="fx-cv-to" placeholder="To — e.g. EUR" value="EUR" style="width:130px">
+          <button id="fx-cv-run" class="primary">Convert</button>
+        </div>
+        <div id="fx-cv-out" class="metrics three" style="display:none"></div>
+      </div>
+
+      <div class="panel" id="fx-sec-history">
+        <div class="panel-h">PAIR HISTORY <span id="fx-hist-note" class="panel-note"></span></div>
+        <div class="row wrap">
+          <input id="fx-pair" placeholder="Pair — e.g. EURUSD" value="EURUSD" style="width:160px">
+          <label class="inline-label">Range
+            <select id="fx-range">
+              <option value="1">1M</option>
+              <option value="3">3M</option>
+              <option value="6" selected>6M</option>
+              <option value="12">1Y</option>
+              <option value="24">2Y</option>
+              <option value="60">5Y</option>
+            </select>
+          </label>
+          <label class="inline-label">Source
+            <select id="fx-hist-provider">
+              <option value="yahoo" selected>Yahoo</option>
+              <option value="frankfurter">ECB daily (Frankfurter)</option>
+            </select>
+          </label>
+          <button id="fx-hist-run" class="primary">Draw</button>
+        </div>
+        <div class="chiprow" id="fx-pair-quick">
+          <button class="chip sm" data-fx-pair="EURUSD">EUR/USD</button>
+          <button class="chip sm" data-fx-pair="GBPUSD">GBP/USD</button>
+          <button class="chip sm" data-fx-pair="USDJPY">USD/JPY</button>
+          <button class="chip sm" data-fx-pair="USDCHF">USD/CHF</button>
+          <button class="chip sm" data-fx-pair="AUDUSD">AUD/USD</button>
+          <button class="chip sm" data-fx-pair="USDCAD">USD/CAD</button>
+          <button class="chip sm" data-fx-pair="USDCNY">USD/CNY</button>
+          <button class="chip sm" data-fx-pair="USDMXN">USD/MXN</button>
+          <button class="chip sm" data-fx-pair="USDBRL">USD/BRL</button>
+        </div>
+        <canvas id="fx-chart" height="110"></canvas>
+        <div id="fx-hist-stats" class="metrics" style="display:none"></div>
+        <div id="fx-hist-warn" class="hintline"></div>
+      </div>
+
+      <div class="panel" id="fx-sec-matrix">
+        <div class="panel-h">CROSS-RATE MATRIX <span id="fx-mx-note" class="panel-note"></span></div>
+        <div id="fx-mx-out" class="tablewrap"><div class="empty">Loading the matrix from the ECB fixings…</div></div>
+        <div class="hintline">Read a cell as "one unit of the row currency buys this much of the column currency". Every cross is triangulated through the euro fixings, so the matrix is internally consistent by construction.</div>
+      </div>
+
+      <div class="panel" id="fx-sec-crosses">
+        <div class="panel-h">CROSS RATES <span id="fx-snap-note" class="panel-note"></span></div>
+        <div class="row wrap">
+          <input id="fx-base" placeholder="Base — e.g. USD" value="USD" style="width:140px">
+          <input id="fx-counters" placeholder="Counters (optional) — e.g. EUR,GBP,JPY" style="min-width:260px">
+          <label class="inline-label">Source
+            <select id="fx-snap-provider">
+              <option value="frankfurter" selected>ECB daily (Frankfurter)</option>
+              <option value="yahoo">Yahoo (live, with day change)</option>
+            </select>
+          </label>
+          <button id="fx-snap-run" class="primary">Load rates</button>
+        </div>
+        <div class="chiprow" id="fx-base-quick">
+          <button class="chip sm" data-fx-base="USD">USD</button>
+          <button class="chip sm" data-fx-base="EUR">EUR</button>
+          <button class="chip sm" data-fx-base="GBP">GBP</button>
+          <button class="chip sm" data-fx-base="JPY">JPY</button>
+          <button class="chip sm" data-fx-base="CHF">CHF</button>
+          <button class="chip sm" data-fx-base="CNY">CNY</button>
+        </div>
+        <div id="fx-snap-warn" class="hintline"></div>
+        <div id="fx-snap-out" class="tablewrap"><div class="empty">Every currency the ECB fixes, against one base of your choosing — the long tail beyond the matrix above. Pick a base and press Load rates.</div></div>
+      </div>
+
+      <div class="panel" id="fx-sec-directory">
+        <div class="panel-h">CURRENCY DIRECTORY <span id="fx-dir-note" class="panel-note"></span></div>
+        <div class="row wrap">
+          <input id="fx-dir-query" placeholder="Filter by name or code — e.g. krone" style="min-width:260px">
+          <button id="fx-dir-run" class="primary">Search</button>
+        </div>
+        <div id="fx-dir-out" class="tablewrap"><div class="empty">The ISO currency codes the ECB publishes fixings for. Search with an empty box to list all of them.</div></div>
+      </div>
+
+    </div></main>
+    </div><!-- /shell -->
+    <footer class="statusbar"><span id="status">READY</span></footer>
+  </div>
+
+  <script src="/static/currencies.js"></script>
+</body>
+</html>

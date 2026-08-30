@@ -244,6 +244,41 @@ def evaluate(
 
 
 # --------------------------------------------------------------------------- #
+# Automatic deterministic funnels — never model triage or thesis creation
+# --------------------------------------------------------------------------- #
+@router.get("/automation/status")
+def idea_automation_status(user: User = Depends(get_current_user)) -> dict:
+    from ..thesis import automation
+
+    return automation.status()
+
+
+@router.post("/automation/run")
+async def run_idea_automation(
+    sources: Optional[str] = None,
+    user: User = Depends(get_current_user),
+) -> dict:
+    """Run all eligible funnels now, or a comma-separated eligible subset.
+
+    The sweep is deterministic and sequential. It records candidates and run
+    provenance, but never spends model tokens, promotes an idea, or creates a
+    thesis. A provider failure is isolated to its source and reported alongside
+    the sources that completed.
+    """
+    import asyncio
+
+    from ..thesis import automation
+
+    selected = None if sources is None else [piece for piece in sources.split(",") if piece.strip()]
+    try:
+        return await asyncio.to_thread(
+            automation.run_sweep, "manual", selected, False
+        )
+    except ValueError as exc:
+        raise HTTPException(status.HTTP_422_UNPROCESSABLE_ENTITY, str(exc)) from exc
+
+
+# --------------------------------------------------------------------------- #
 # Triage — the one model-backed step; everything above works without a key
 # --------------------------------------------------------------------------- #
 @router.get("/triage/status")
@@ -267,12 +302,10 @@ def triage_source_menu(
     """
     from ..thesis import sources
 
-    if universe is not None and universe not in (
-        sources.STOCK_UNIVERSE, sources.SECTOR_UNIVERSE
-    ):
+    if universe is not None and universe not in sources.UNIVERSES:
         raise HTTPException(
             status.HTTP_422_UNPROCESSABLE_ENTITY,
-            "universe must be 'stocks' or 'sectors'",
+            "universe must be one of: {}".format(", ".join(sources.UNIVERSES)),
         )
     return {
         "sources": sources.catalogue(universe),

@@ -6,7 +6,8 @@ valuation disagree, what is growing fastest, what earns the most on its
 capital, what converts that into cash, where profits are outrunning sales,
 which balance sheets are under strain, where the short side is crowded, what
 has already run, what pays a rising dividend, where price has moved far enough
-to demand an explanation, and where sectors are separating from the market.
+to demand an explanation, where sectors are separating from the market, and
+whose returns the universe's own style factors fail to explain.
 They remain attention signals. The shared triage and deep-dive layers decide
 whether any row can become a falsifiable claim.
 
@@ -32,6 +33,7 @@ from typing import Any, Callable, Dict, Iterable, List, Mapping, Optional, Seque
 
 import pandas as pd
 
+from ..core.caching import TTL_DAILY, cached
 from ..core.errors import EmptyDataError
 from ..core.models import Result
 from ..core.registry import command, resolve_provider
@@ -1351,4 +1353,190 @@ def price_dislocations(index: str = "sp500", min_drop_pct: float = 12.0,
         warnings=list(screen.warnings) + [_ATTENTION_ONLY],
         extra={**screen.extra, "category": sources.PRICE_DISLOCATIONS,
                "gate": params},
+    )
+
+
+# --------------------------------------------------------------------------- #
+# Factor investing: what the universe's own style factors cannot explain
+# --------------------------------------------------------------------------- #
+_FACTOR_ATTENTION_ONLY = (
+    "Residual alpha is an attention signal, not a recommendation. The factors "
+    "are proxies built from the universe itself, the regression window is "
+    "short, and at a gate of |t| >= 2 roughly one name in twenty clears by "
+    "chance alone; verify the mechanism and what the factors missed before "
+    "promoting a thesis."
+)
+
+#: Share of the panel's rows a constituent must cover to be regressed at all.
+#: ``build_factors`` intersects dates across the whole panel, so one listing
+#: that joined the window late would otherwise truncate every other symbol's
+#: history to its own.
+_FACTOR_MIN_COVERAGE = 0.95
+
+
+@cached("thesis.factor_regressions.v2", ttl=TTL_DAILY)
+def _factor_regressions(index: str, lookback_days: int) -> Dict[str, Any]:
+    """Panel download, factor build and per-asset OLS for one index, cached daily.
+
+    This is the heavy step — one batched price download for the whole index
+    and a regression per constituent — and it is everything the alpha gate
+    does not depend on. Keeping the gate and the limit out of the cache key
+    means retuning them re-reads this dict instead of re-downloading an index.
+
+    ``analyze_universe`` is unrolled here rather than called, because the page
+    wants the factor frame itself — the daily long-short returns — for the
+    chart, the correlations and the annualised means, and the wrapper throws
+    the frame away after regressing against it.
+    """
+    from datetime import date, timedelta
+
+    from ..factors.models import build_factors, factor_regression
+    from ..providers import markets
+    # The screener owns the one batched download path and the symbol spelling
+    # that makes Wikipedia's BRK.B meet Yahoo's BRK-B. A second copy here
+    # would drift from the first.
+    from .screener import _close_panel_bulk, _norm_sym
+
+    members = markets.index_constituents(index)
+    names: Dict[str, str] = {}
+    for member in members.to_dict("records"):
+        symbol = _norm_sym(str(member.get("symbol") or ""))
+        if symbol:
+            names.setdefault(symbol, str(member.get("name") or symbol))
+    if not names:
+        raise EmptyDataError("Index {!r} produced no members".format(index))
+
+    start = str(date.today() - timedelta(days=int(lookback_days)))
+    panel = _close_panel_bulk(sorted(names), start)
+    coverage = panel.notna().mean()
+    thin = int((coverage < _FACTOR_MIN_COVERAGE).sum())
+    panel = panel.loc[:, coverage >= _FACTOR_MIN_COVERAGE]
+    if panel.shape[1] < 8:
+        raise EmptyDataError(
+            "Only {} of {} {} members carried enough history to build factors".format(
+                panel.shape[1], len(names), index))
+
+    factors = build_factors(panel)
+    rets = panel.pct_change().dropna()
+    assets = {sym: factor_regression(rets[sym], factors) for sym in panel.columns}
+
+    # Growth of $1 in each factor, sampled weekly so the payload stays a few
+    # hundred points however long the lookback; the last bar always survives
+    # the sampling because it is the level the as_of date names.
+    growth = (1.0 + factors).cumprod()
+    sampled = growth.iloc[::5]
+    if len(growth) and (sampled.empty or sampled.index[-1] != growth.index[-1]):
+        sampled = pd.concat([sampled, growth.iloc[[-1]]])
+    return {
+        "as_of": str(panel.index[-1].date()),
+        "names": names,
+        "thin_dropped": thin,
+        "factor_means_annual": {
+            c: round(float(factors[c].mean() * 252), 6) for c in factors.columns},
+        "factor_corr": {
+            a: {b: round(float(factors[a].corr(factors[b])), 2)
+                for b in factors.columns}
+            for a in factors.columns},
+        "factor_series": {
+            "dates": [str(d.date()) for d in sampled.index],
+            **{c: [round(float(v), 4) for v in sampled[c]] for c in growth.columns},
+        },
+        "assets": assets,
+    }
+
+
+@command("/thesis/factor_investing", providers=("yahoo",),
+         summary="Index constituents whose returns the style factors cannot explain")
+def factor_investing(index: str = "sp500", lookback_days: int = 420,
+                     min_alpha_tstat: float = 2.0, limit: int = 20,
+                     provider: Optional[str] = None) -> Result:
+    """Residual alpha against style factors built from the index itself.
+
+    Every constituent's daily returns are regressed on three internally built
+    factors — an equal-weight market, a 12-1 momentum long-short and a
+    low-volatility long-short — and the funnel emits the listings whose
+    annualised alpha carries a t-statistic of at least ``min_alpha_tstat``,
+    in either direction. The loadings each card shows are the part of the run
+    that is style; the alpha is the part left to explain. Direction-neutral by
+    construction: a positive residual can be an improvement the factors cannot
+    see or one crowded name, a negative one an impairment or a forced seller.
+    """
+    src = resolve_provider(provider, ("yahoo",))
+    index = str(index).strip().lower()
+    lookback_days = max(180, min(int(lookback_days), 1250))
+    min_alpha_tstat = max(0.5, min(float(min_alpha_tstat), 6.0))
+    limit = max(1, min(int(limit), 40))
+
+    analysis = _factor_regressions(index, lookback_days)
+    tested = sum(1 for reg in analysis["assets"].values() if "error" not in reg)
+
+    rows: List[Dict[str, Any]] = []
+    for symbol, reg in analysis["assets"].items():
+        if "error" in reg:
+            continue
+        tstat = reg.get("alpha_tstat")
+        if tstat is None or abs(tstat) < min_alpha_tstat:
+            continue
+        betas = reg.get("betas") or {}
+        tstats = reg.get("tstats") or {}
+        rows.append({
+            "symbol": symbol,
+            "issuer": analysis["names"].get(symbol, symbol),
+            "family": ("positive_residual_alpha"
+                       if (reg.get("alpha_annual") or 0.0) > 0
+                       else "negative_residual_alpha"),
+            "alpha_annual": reg.get("alpha_annual"),
+            "alpha_tstat": tstat,
+            "r_squared": reg.get("r_squared"),
+            "n_obs": reg.get("n_obs"),
+            "beta_mkt": betas.get("MKT"),
+            "beta_mkt_tstat": tstats.get("MKT"),
+            "beta_mom": betas.get("MOM"),
+            "beta_mom_tstat": tstats.get("MOM"),
+            "beta_lowvol": betas.get("LOWVOL"),
+            "beta_lowvol_tstat": tstats.get("LOWVOL"),
+            "action": "investigate",
+        })
+    if not rows:
+        raise EmptyDataError(
+            "No {} constituent's residual alpha reached |t| >= {:.1f} "
+            "({} regressions ran)".format(index, min_alpha_tstat, tested))
+
+    # One company, one card. Share classes regress into near-identical rows,
+    # and two of them is one candidate counted twice. The strongest |t| keeps
+    # the slot; the parenthetical stripped here is Wikipedia's "(Class A)".
+    rows.sort(key=lambda row: abs(row.get("alpha_tstat") or 0.0), reverse=True)
+    seen: set = set()
+    deduped: List[Dict[str, Any]] = []
+    for row in rows:
+        key = row["issuer"].partition(" (")[0].strip().casefold()
+        if key in seen:
+            continue
+        seen.add(key)
+        deduped.append(row)
+
+    params = {"index": index, "lookback_days": lookback_days,
+              "min_alpha_tstat": min_alpha_tstat, "limit": limit}
+    # How many of the tested names would clear this gate on pure luck — the
+    # normal tail is a fine stand-in for the t at these degrees of freedom.
+    # This is the denominator the page prints next to every t-statistic.
+    expected_by_chance = round(tested * math.erfc(min_alpha_tstat / math.sqrt(2.0)), 1)
+    return _finish(
+        deduped, category=sources.FACTOR_INVESTING, limit=limit, provider=src,
+        params=params,
+        what="No residual-alpha rows survived",
+        family=lambda row: row["family"],
+        score=lambda row: abs(row.get("alpha_tstat") or 0.0),
+        hydrate=("market_cap", "sector"),
+        keep=("sector", "market_cap", "alpha_annual", "alpha_tstat", "r_squared",
+              "n_obs", "beta_mkt", "beta_mkt_tstat", "beta_mom", "beta_mom_tstat",
+              "beta_lowvol", "beta_lowvol_tstat"),
+        warning=_FACTOR_ATTENTION_ONLY,
+        as_of=analysis["as_of"],
+        extra={"universe": index, "tested": tested,
+               "expected_by_chance": expected_by_chance,
+               "thin_dropped": analysis.get("thin_dropped", 0),
+               "factor_means_annual": analysis["factor_means_annual"],
+               "factor_corr": analysis.get("factor_corr"),
+               "factor_series": analysis.get("factor_series")},
     )

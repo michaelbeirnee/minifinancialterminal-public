@@ -325,8 +325,9 @@ def insider_activity(symbol: str, days: int = 180,
 
 
 @command("/thesis/notable_holders", providers=("sec",),
-         summary="Which watched sovereign funds and activists hold a symbol (13F, filer-side)")
+         summary="Which watched funds hold a symbol (13F, filer-side)")
 def notable_holders(symbol: str, funds: Optional[str] = None,
+                    kind: Optional[str] = None,
                     provider: Optional[str] = None) -> Result:
     """Scan the newest 13F of every watched fund for a position in ``symbol``.
 
@@ -335,12 +336,15 @@ def notable_holders(symbol: str, funds: Optional[str] = None,
     answered fund by fund. A row with ``holds: false`` is a real answer, and
     a fund with no 13F filer at all (several sovereigns) says so. Mind the
     lag: a 13F is a quarterly snapshot filed up to 45 days after quarter end,
-    and sub-$100M managers do not file. Pass ``funds`` as comma-separated
-    slugs to narrow the scan; see the extra for the full watchlist."""
+    and sub-$100M managers do not file. Narrow the scan with ``kind`` (one
+    watchlist category: quant, value, trend, growth, macro, activist,
+    sovereign) or ``funds`` (comma-separated slugs, overrides ``kind``); see
+    the extra for the full watchlist."""
     from ..thesis import holders
 
     src = resolve_provider(provider, ("sec",))
-    wanted = [f.strip().lower() for f in funds.split(",")] if funds else None
+    wanted = ([f.strip().lower() for f in funds.split(",")] if funds
+              else holders.slugs_for(kind) if kind else None)
     rows = holders.who_holds(symbol, funds=wanted)
     return Result(
         rows,
@@ -360,9 +364,10 @@ def notable_holders(symbol: str, funds: Optional[str] = None,
 def fund_holdings(fund: str, limit: int = 25,
                   provider: Optional[str] = None) -> Result:
     """The newest reported US equity book of one watched fund. ``fund`` is a
-    watchlist slug (pif, norges, temasek, mubadala, gic, berkshire, icahn,
-    pershing, corvex, elliott, starboard, thirdpoint). Values are as filed —
-    whole dollars for current filings."""
+    watchlist slug — see /thesis/fund_collective's extra or
+    holders.WATCHLIST for the full roster (quant, value, trend, growth,
+    macro, activist and sovereign categories). Values are as filed — whole
+    dollars for current filings."""
     from ..thesis import holders
 
     src = resolve_provider(provider, ("sec",))
@@ -387,6 +392,150 @@ def fund_holdings(fund: str, limit: int = 25,
                "period": filing["period"], "filed": filing["filed"],
                "reported_positions": len(filing["positions"]),
                "reported_value_usd": round(total, 0)},
+    )
+
+
+@command("/thesis/fund_lookup", providers=("sec",),
+         summary="Any 13F filer's latest holdings, resolved from a free-text name")
+def fund_lookup(query: str, limit: int = 25,
+                provider: Optional[str] = None) -> Result:
+    """The newest reported US equity book of any 13F filer, found by name.
+
+    ``query`` is resolved against EDGAR's filer register ("Renaissance
+    Technologies", "Bridgewater", "Appaloosa"), so any institution above the
+    $100M 13F threshold is viewable — not just the thesis watchlist. Same
+    caveats as the watchlist commands: a 13F is a quarterly snapshot filed up
+    to 45 days after quarter end, long US-listed positions only."""
+    from ..thesis import holders
+
+    src = resolve_provider(provider, ("sec",))
+    q = str(query).strip()
+    if len(q) < 3:
+        raise ValueError("query needs at least three characters to resolve a filer")
+    resolved = holders.resolve_filer(q)
+    if resolved is None:
+        raise EmptyDataError("No 13F filer matches {!r} on EDGAR".format(q))
+    filing = holders.latest_13f(resolved["cik"])
+    positions = sorted(filing["positions"], key=lambda p: -p["value_usd"])
+    total = sum(p["value_usd"] for p in filing["positions"])
+    rows = [{**p, "pct_of_book": round(100 * p["value_usd"] / total, 2) if total else None}
+            for p in positions[: max(1, min(int(limit), 500))]]
+    return Result(
+        rows,
+        provider=src,
+        warnings=["A 13F reports long US-listed equities only — non-US listings, "
+                  "bonds, privates and shorts are invisible."],
+        extra={"query": q, "filer": resolved["name"], "cik": filing["cik"],
+               "period": filing["period"], "filed": filing["filed"],
+               "reported_positions": len(filing["positions"]),
+               "reported_value_usd": round(total, 0)},
+    )
+
+
+@command("/thesis/fund_collective", providers=("sec",),
+         summary="The watched funds' 13F books merged into one consensus table")
+def fund_collective(funds: Optional[str] = None, kind: Optional[str] = None,
+                    min_funds: int = 2,
+                    limit: int = 50, provider: Optional[str] = None) -> Result:
+    """What the watched funds collectively own: one row per issuer, ranked by
+    how many funds hold it with conviction.
+
+    Issuers merge on the CUSIP issuer code, so share classes collapse into
+    one row. ``kind`` picks one watchlist category (quant, value, trend,
+    growth, macro, activist, sovereign); ``funds`` (comma-separated slugs,
+    overrides ``kind``) picks an explicit set; neither means every watched
+    fund. ``min_funds`` drops issuers held by fewer funds. The count that
+    means something is ``conviction_holders`` — funds where the position is
+    at least 1% of the book — because near-index books (Norges Bank holds
+    thousands of names) inflate the raw ``funds_holding`` count. Trend/CTA
+    books are futures-heavy, so their 13F shows only the equity sleeve.
+    Books may span different report periods; each fund's is in the extra."""
+    from ..thesis import holders
+
+    src = resolve_provider(provider, ("sec",))
+    wanted = ([f.strip().lower() for f in funds.split(",") if f.strip()]
+              if funds else holders.slugs_for(kind) if kind else None)
+    books, skipped = holders.collective_books(wanted)
+    if not books:
+        raise EmptyDataError("No watched fund's 13F could be read")
+    agg = holders.aggregate_books(books, min_funds=max(1, int(min_funds)))
+    rows = agg["rows"][: max(1, min(int(limit), 500))]
+    warnings = [
+        "13F books are lagged quarterly snapshots of long US-listed positions "
+        "only. Near-index filers (Norges Bank) hold almost everything — read "
+        "the conviction column (positions of at least 1% of a fund's book), "
+        "not the raw holder count. ETF trusts (iShares Tr, SPDR) file many "
+        "funds under one CUSIP issuer code, so such a row lumps sibling ETFs.",
+    ]
+    if agg["option_rows_excluded"]:
+        warnings.append("{} option positions (puts/calls) were left out of the "
+                        "consensus — an option row is not a long stake."
+                        .format(agg["option_rows_excluded"]))
+    periods = sorted({str(f["period"]) for f in agg["funds"] if f["period"]})
+    if len(periods) > 1:
+        stale = ["{} ({})".format(f["fund"], f["period"])
+                 for f in agg["funds"] if str(f["period"]) != periods[-1]]
+        warnings.append("Report periods differ — newest is {}; older books: {}."
+                        .format(periods[-1], ", ".join(stale)))
+    return Result(
+        rows,
+        provider=src,
+        warnings=warnings,
+        extra={
+            "funds": agg["funds"],
+            "skipped": skipped,
+            "combined_book_value_usd": round(
+                sum(f["long_value_usd"] for f in agg["funds"]), 0),
+            "issuers_total": agg["issuers_total"],
+            "issuers_shown": len(rows),
+            "min_funds": max(1, int(min_funds)),
+            "periods": periods,
+            "watchlist": {k: v["label"] for k, v in holders.WATCHLIST.items()},
+        },
+    )
+
+
+@command("/thesis/fund_history", providers=("sec",),
+         summary="A 13F filer's book through time: quarter summaries, entries/exits, top-holding history")
+def fund_history(query: str, quarters: int = 8, top: int = 15,
+                 provider: Optional[str] = None) -> Result:
+    """How one filer's reported book has evolved, quarter by quarter.
+
+    ``query`` resolves against EDGAR's filer register like /thesis/fund_lookup.
+    One row per past 13F-HR (newest first): book size, entries and exits vs
+    the prior quarter (compared on CUSIP issuer codes, so class switches are
+    not exits), and the top holding. ``extra.top_positions`` follows the
+    newest quarter's ``top`` biggest issuers back through every quarter as %
+    of book. Every book read from EDGAR is recorded once into the append-only
+    raw_observations store (source ``13f_book``), so history is served
+    locally on later reads. Originals only — 13F-HR/A amendments are not
+    folded in."""
+    from ..thesis import holders
+
+    src = resolve_provider(provider, ("sec",))
+    q = str(query).strip()
+    if len(q) < 3:
+        raise ValueError("query needs at least three characters to resolve a filer")
+    resolved = holders.resolve_filer(q)
+    if resolved is None:
+        raise EmptyDataError("No 13F filer matches {!r} on EDGAR".format(q))
+    books, newly, available = holders.history_13f(
+        resolved["cik"], resolved["name"], quarters=quarters)
+    table = holders.history_table(books, top=max(1, min(int(top), 50)))
+    return Result(
+        table["quarters"],
+        provider=src,
+        warnings=[
+            "Each row is a lagged quarterly snapshot of long US-listed positions "
+            "only. Entry/exit counts compare consecutive originals; positions "
+            "revealed later in 13F-HR/A amendments are invisible here.",
+        ],
+        extra={"query": q, "filer": resolved["name"], "cik": resolved["cik"],
+               "quarters_available": available,
+               "newly_recorded": newly,
+               "recorded_in": "raw_observations/" + holders.RECORD_SOURCE,
+               "periods": table["periods"],
+               "top_positions": table["matrix"]},
     )
 
 

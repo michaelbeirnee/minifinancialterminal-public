@@ -36,6 +36,7 @@ from .routers import (
 from .playground import manager as playground_manager
 from .trading import manager as paper_manager
 from .stream import shutdown_all as shutdown_streams
+from .thesis import automation as idea_automation
 from .thesis import scheduler
 
 FRONTEND_DIR = Path(__file__).resolve().parent.parent / "frontend"
@@ -54,6 +55,7 @@ async def lifespan(app: FastAPI):
         )
     init_db()
     grader = scheduler.start()
+    idea_runner = idea_automation.start()
     # Recording from boot: free real-time data is ephemeral, so an operator
     # who names symbols here starts owning their history at startup.
     if settings.record_symbols.strip():
@@ -69,6 +71,7 @@ async def lifespan(app: FastAPI):
     try:
         yield
     finally:
+        await idea_automation.stop(idea_runner)
         await scheduler.stop(grader)
         # Close any upstream quote sockets so the process exits cleanly.
         await shutdown_streams()
@@ -134,16 +137,15 @@ if FRONTEND_DIR.exists():
         shows up as the page stuck on its "Loading…" placeholders.
         """
         response = await call_next(request)
-        if request.url.path == "/" or request.url.path.startswith("/static/"):
+        if request.url.path in ("/", "/currencies") or request.url.path.startswith("/static/"):
             response.headers["Cache-Control"] = "no-cache, must-revalidate"
         return response
 
-    @app.get("/", include_in_schema=False)
-    def index() -> HTMLResponse:
+    def _serve_page(page: str, scripts: tuple) -> HTMLResponse:
         # Stamp asset URLs with their mtime so any edit is a brand-new URL —
         # a cache can never pair old JS with new HTML.
-        html = (FRONTEND_DIR / "index.html").read_text()
-        for name in ("app.js", "styles.css"):
+        html = (FRONTEND_DIR / page).read_text()
+        for name in scripts + ("styles.css",):
             asset = FRONTEND_DIR / name
             if asset.exists():
                 html = html.replace(
@@ -151,3 +153,11 @@ if FRONTEND_DIR.exists():
                     "/static/{}?v={}".format(name, int(asset.stat().st_mtime)),
                 )
         return HTMLResponse(html, headers={"Cache-Control": "no-cache, must-revalidate"})
+
+    @app.get("/", include_in_schema=False)
+    def index() -> HTMLResponse:
+        return _serve_page("index.html", ("app.js",))
+
+    @app.get("/currencies", include_in_schema=False)
+    def currencies_sheet() -> HTMLResponse:
+        return _serve_page("currencies.html", ("currencies.js",))

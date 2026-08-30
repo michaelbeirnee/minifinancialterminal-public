@@ -533,6 +533,7 @@ def _flow_detail(row: Mapping[str, Any]) -> List[str]:
 
 sources.register(sources.Source(
     name="institutional_flows",
+    automatic=True,
     label="Flagged — institutional flow against the tape (small caps)",
     scope=(
         "Small caps where the net change in reported 13F holdings between the "
@@ -584,6 +585,9 @@ def _read_through_detail(row: Mapping[str, Any]) -> List[str]:
     return lines
 
 
+# This source deliberately keeps Source.automatic=False: without a hub symbol
+# there is no honest universe to scan, whereas every automatic source below can
+# define its full candidate population from its own defaults.
 sources.register(sources.Source(
     name="read_through",
     label="Flagged — shared end-market read-through",
@@ -624,6 +628,7 @@ sources.register(sources.Source(
 
 sources.register(sources.Source(
     name="flagged_market",
+    automatic=True,
     label="Flagged — market-wide accrual changes",
     scope=(
         "Every SEC filer whose newest annual XBRL facts show one of three "

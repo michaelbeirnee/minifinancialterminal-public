@@ -279,10 +279,16 @@ async function enterTerminal() {
 // ---------- nav ----------
 document.querySelectorAll(".navbtn").forEach((b) => {
   b.onclick = () => {
+    // Launchers (data-href) open a standalone sheet in its own browser tab
+    // and leave the terminal's active view alone.
+    if (b.dataset.href) { window.open(b.dataset.href, "_blank", "noopener"); return; }
     document.querySelectorAll(".navbtn").forEach((x) => x.classList.remove("active"));
     document.querySelectorAll(".view").forEach((x) => x.classList.remove("active"));
     b.classList.add("active");
     $("view-" + b.dataset.view).classList.add("active");
+    // Keep the view in the URL (no history entry) so a reload comes back
+    // here and outside pages — the currencies sheet — can link straight in.
+    history.replaceState(null, "", "#" + b.dataset.view);
     document.querySelector(".container").classList.toggle("workspace-open", b.dataset.view === "workspace");
     document.querySelector(".container").classList.remove("stock-wide");
     Live.setView(b.dataset.view);
@@ -295,6 +301,7 @@ document.querySelectorAll(".navbtn").forEach((b) => {
     if (b.dataset.view === "screener") loadScreener();
     if (b.dataset.view === "thesis") loadThesisView();
     if (b.dataset.view === "thesis-sectors") loadSectorThesisView();
+    if (b.dataset.view === "thesis-factors") loadFactorThesisView();
     if (b.dataset.view === "flagged") loadFlaggedView();
     if (b.dataset.view === "modeling") loadModelingView();
     if (b.dataset.view === "assets") loadAssets();
@@ -307,6 +314,7 @@ document.querySelectorAll(".navbtn").forEach((b) => {
     if (b.dataset.view === "research") loadResearchWorkbench();
     if (b.dataset.view === "playground") loadPlayground();
     if (b.dataset.view === "trading") loadTradingView();
+    if (b.dataset.view === "hedgefunds") loadHedgeFundsView();
   };
 });
 
@@ -1938,6 +1946,7 @@ function openStock(sym, from = "market") {
     : from === "portfolio" ? "← Back to Portfolio"
     : from === "workspace" ? "← Back to Workspace"
     : from === "screener" ? "← Back to Screener" : "← Back to Markets";
+  if (from === "thesis") $("st-back").textContent = "← Back to Thesis — Stocks";
   $("st-sym").innerHTML = `${escapeHtml(stSym)}<small></small>`;
   $("st-price").textContent = "";
   $("st-chg").textContent = "";
@@ -1970,6 +1979,8 @@ $("st-back").onclick = () => {
   else if (stFrom === "calendar") document.querySelector('.navbtn[data-view="calendar"]').click();
   else if (stFrom === "volatility") document.querySelector('.navbtn[data-view="volatility"]').click();
   else if (stFrom === "flagged") document.querySelector('.navbtn[data-view="flagged"]').click();
+  else if (stFrom === "thesis") document.querySelector('.navbtn[data-view="thesis"]').click();
+  else if (stFrom === "thesis-factors") document.querySelector('.navbtn[data-view="thesis-factors"]').click();
   else document.querySelector('.navbtn[data-view="market"]').click();
 };
 document.querySelectorAll("#st-ranges .chip").forEach((c) => {
@@ -6264,6 +6275,7 @@ document.querySelectorAll("#se-tabs .tab").forEach((b) => {
     b.classList.add("active");
     $("setab-" + b.dataset.setab).classList.add("active");
     if (b.dataset.setab === "assets") loadAssetsSentimentInit();
+    if (b.dataset.setab === "nlp") loadNlpSentimentInit();
   };
 });
 
@@ -9336,21 +9348,161 @@ $("as-suggest").querySelectorAll("[data-ask]").forEach((b) => {
 });
 
 // ---------- boot ----------
+// /#assets (any data-view name) opens that view — on load and on hash change —
+// so pages outside the SPA, like the currencies sheet's sidebar, can link
+// straight into a view.
+function openViewFromHash() {
+  const view = decodeURIComponent((location.hash || "").replace(/^#/, ""));
+  if (!view) return;
+  const btn = document.querySelector(`.navbtn[data-view="${CSS.escape(view)}"]`);
+  if (btn && !btn.classList.contains("active")) btn.click();
+}
+window.addEventListener("hashchange", openViewFromHash);
+
 (async () => {
-  if (token) { try { await enterTerminal(); } catch { logout(); } }
+  if (token) { try { await enterTerminal(); openViewFromHash(); } catch { logout(); } }
   switchAuth("login");
 })();
 
 // ---------- thesis ----------
 let thLoaded = false;
 let thCurrentId = null;
+let thAutoSelectedSource = null;
 
 function loadThesisView() {
+  // The sweep can finish while this view is closed; refresh its durable status
+  // on every visit even though the heavier source/thesis setup runs once.
+  thLoadAutomation();
   if (thLoaded) return;
   thLoaded = true;
   thLoadTheses();
   thLoadSources();
   thTriageStatus();
+}
+
+async function thLoadAutomation() {
+  const note = $("th-auto-note");
+  const box = $("th-auto-summary");
+  const btn = $("th-auto-run");
+  const detail = $("th-auto-candidates");
+  detail.hidden = true;
+  try {
+    const state = await api("/api/theses/automation/status");
+    btn.disabled = !!state.running;
+    note.textContent = state.enabled
+      ? `${state.eligible_count} eligible · every ${state.interval_hours}h${
+          state.running ? " · running now" : ""}`
+      : `${state.eligible_count} eligible · automatic clock disabled`;
+    const latest = state.latest;
+    if (!latest) {
+      thAutoSelectedSource = null;
+      detail.innerHTML = "";
+      box.innerHTML = `<div class="empty">No automatic sweep has completed yet.${
+        state.enabled ? " The first starts shortly after the server boots." : ""}</div>`;
+      return;
+    }
+    const runs = latest.runs || [];
+    box.innerHTML = `<div class="explain">Latest <strong>${escapeHtml(latest.status)}</strong> sweep · ${
+      latest.started_at ? timeAgo(latest.started_at) : "time unavailable"} · ${
+      latest.candidates || 0} candidates across ${latest.sources_total || 0} sources · ${
+      latest.sources_failed || 0} failed${state.next_due
+        ? ` · next due ${escapeHtml(new Date(state.next_due).toLocaleString())}` : ""}</div>` +
+      (runs.length ? `<div class="tablewrap"><table><thead><tr>
+        <th>Source</th><th>Universe</th><th>Status</th><th class="num">Candidates</th><th class="num">Time</th>
+      </tr></thead><tbody>${runs.map((run, index) => {
+        const candidateCount = Number(run.candidates) || 0;
+        const savedCount = Array.isArray(run.symbols) ? run.symbols.length : 0;
+        const canOpen = candidateCount > 0 || savedCount > 0;
+        return `<tr${canOpen
+          ? ` class="clickrow" data-auto-run="${index}" tabindex="0" title="View saved candidates"`
+          : ""}>
+        <td>${escapeHtml(run.label || run.source)}</td>
+        <td class="dim">${escapeHtml(run.universe || "")}</td>
+        <td class="${run.status === "error" ? "neg" : run.status === "ok" ? "pos" : "dim"}"
+          title="${escapeHtml(run.error || run.note || "")}">${escapeHtml(run.status)}</td>
+        <td class="num">${candidateCount}${canOpen ? ` <span class="th-auto-view">view →</span>` : ""}</td>
+        <td class="num dim">${run.duration_ms == null ? "—" : `${(run.duration_ms / 1000).toFixed(1)}s`}</td>
+      </tr>`;
+      }).join("")}</tbody></table></div>` : "");
+
+    box.querySelectorAll("[data-auto-run]").forEach((row) => {
+      const show = () => thShowAutomaticCandidates(runs[Number(row.dataset.autoRun)]);
+      row.onclick = show;
+      row.onkeydown = (event) => {
+        if (event.key === "Enter" || event.key === " ") {
+          event.preventDefault();
+          show();
+        }
+      };
+    });
+    const selected = runs.find((run) => run.source === thAutoSelectedSource);
+    if (selected) thShowAutomaticCandidates(selected, false);
+    else {
+      thAutoSelectedSource = null;
+      detail.innerHTML = "";
+    }
+  } catch (e) {
+    note.textContent = e.message;
+    box.innerHTML = `<div class="empty">${escapeHtml(e.message)}</div>`;
+  }
+}
+
+function thShowAutomaticCandidates(run, scroll = true) {
+  if (!run) return;
+  const detail = $("th-auto-candidates");
+  const symbols = Array.from(new Set(
+    (Array.isArray(run.symbols) ? run.symbols : [])
+      .map((symbol) => String(symbol).trim().toUpperCase())
+      .filter(Boolean)
+  ));
+  const candidateCount = Number(run.candidates) || symbols.length;
+  const countNote = candidateCount > symbols.length
+    ? `showing ${symbols.length} of ${candidateCount} saved candidates`
+    : `${symbols.length} saved candidate${symbols.length === 1 ? "" : "s"}`;
+  thAutoSelectedSource = run.source;
+  detail.hidden = false;
+  detail.innerHTML = `<div class="th-auto-candidate-head">
+      <div><strong>${escapeHtml(run.label || run.source)}</strong>
+        <span class="panel-note">${escapeHtml(run.universe || "stocks")} · ${countNote}</span></div>
+      <button type="button" class="ghost" data-auto-close>Close</button>
+    </div>
+    <p class="hintline">Saved output from the automatic sweep. These are attention candidates,
+      not recommendations; opening one does not promote it or rerun the funnel.</p>
+    ${symbols.length
+      ? `<div class="chiprow th-auto-symbols">${symbols.map((symbol, index) =>
+          `<button type="button" class="chip sm" data-auto-symbol-index="${index}"
+            title="Open ${escapeHtml(symbol)} company research">${escapeHtml(symbol)}</button>`
+        ).join("")}</div>`
+      : `<div class="empty">This older sweep did not save ticker symbols. Run eligible funnels again to capture them.</div>`}`;
+  detail.querySelector("[data-auto-close]").onclick = () => {
+    thAutoSelectedSource = null;
+    detail.hidden = true;
+    detail.innerHTML = "";
+  };
+  detail.querySelectorAll("[data-auto-symbol-index]").forEach((button) => {
+    button.onclick = () => openStock(symbols[Number(button.dataset.autoSymbolIndex)], "thesis");
+  });
+  if (scroll) detail.scrollIntoView({ behavior: "smooth", block: "nearest" });
+}
+
+async function thRunAutomation() {
+  const btn = $("th-auto-run");
+  const box = $("th-auto-summary");
+  thAutoSelectedSource = null;
+  $("th-auto-candidates").hidden = true;
+  $("th-auto-candidates").innerHTML = "";
+  btn.disabled = true;
+  box.innerHTML = `<div class="empty">Running eligible funnels sequentially… cold SEC and factor scans can take several minutes.</div>`;
+  try {
+    const result = await api("/api/theses/automation/run", { method: "POST" });
+    if (result.status === "already_running") {
+      box.innerHTML = `<div class="empty">${escapeHtml(result.note)}</div>`;
+    }
+    await thLoadAutomation();
+  } catch (e) {
+    box.innerHTML = `<div class="empty">${escapeHtml(e.message)}</div>`;
+    btn.disabled = false;
+  }
 }
 
 // ---------- idea sources ----------
@@ -9841,6 +9993,358 @@ async function thsOpenThesis(id) {
   $("th-detail").scrollIntoView({ behavior: "smooth" });
 }
 
+// ---------- factor-investing thesis generation ----------
+// Same shape as the sector workspace: the source registry owns the split, so
+// this module is a picker over universe="factors" plus the shared triage flow.
+// A second factor funnel registered server-side shows up here unchanged.
+let thfLoaded = false;
+let thfSources = null;
+
+async function loadFactorThesisView() {
+  if (thfLoaded) return;
+  thfLoaded = true;
+  await thfLoadSources();
+  thfLoadTheses();
+  thfTriageStatus();
+}
+
+function thfSource() {
+  if (!thfSources) return null;
+  return thfSources.sources.find((s) => s.name === $("thf-source").value) || null;
+}
+
+async function thfLoadSources() {
+  try {
+    thfSources = await api("/api/theses/triage/sources?universe=factors");
+  } catch (e) {
+    $("thf-cand-note").textContent = e.message;
+    return;
+  }
+  $("thf-source").innerHTML = thfSources.sources.map((s) =>
+    `<option value="${escapeHtml(s.name)}"${s.name === thfSources.default ? " selected" : ""}>${
+      escapeHtml(s.label)}</option>`).join("");
+  $("thf-source").onchange = thfRenderSource;
+  thfRenderSource();
+}
+
+function thfRenderSource() {
+  const src = thfSource();
+  if (!src) {
+    $("thf-cand-note").textContent = "No factor idea sources are registered.";
+    return;
+  }
+  $("thf-cand-note").textContent = src.scope;
+  $("thf-params").innerHTML = Object.entries(src.params || {}).map(([name, spec]) => {
+    const id = `thf-p-${name}`;
+    const label = escapeHtml(name.replace(/_/g, " "));
+    const title = escapeHtml(spec.help || "");
+    if (spec.kind === "bool") {
+      return `<label class="panel-note" style="margin-left:0" title="${title}">
+        <input type="checkbox" id="${id}"${spec.default ? " checked" : ""} /> ${label}</label>`;
+    }
+    const bounds = (spec.min == null ? "" : ` min="${spec.min}"`) +
+                   (spec.max == null ? "" : ` max="${spec.max}"`);
+    return `<label class="panel-note" style="margin-left:0" title="${title}">${label}
+      <input type="${spec.kind === "str" ? "text" : "number"}" id="${id}" class="mono"
+        style="width:120px;margin-left:6px"
+        value="${spec.default == null ? "" : escapeHtml(String(spec.default))}"${bounds} /></label>`;
+  }).join("");
+  $("thf-cand-warn").innerHTML = "";
+  $("thf-cands").innerHTML = `<div class="empty">Press “Run the regressions” to scan.</div>`;
+  $("thf-context").innerHTML = "";
+  $("thf-factors-panel").style.display = "none";
+  $("thf-profile").style.display = "none";
+}
+
+function thfParams() {
+  const src = thfSource();
+  const qs = new URLSearchParams();
+  if (!src) return qs;
+  qs.set("source", src.name);
+  for (const [name, spec] of Object.entries(src.params || {})) {
+    const el = $(`thf-p-${name}`);
+    if (!el) continue;
+    qs.set(name, spec.kind === "bool" ? String(el.checked) : el.value);
+  }
+  return qs;
+}
+
+async function thfTriageStatus() {
+  const note = $("thf-triage-note");
+  const btn = $("thf-triage-run");
+  try {
+    const s = await api("/api/theses/triage/status");
+    btn.disabled = !s.enabled;
+    note.textContent = s.enabled ? `model: ${s.model || "ready"}` : (s.reason || "switched off");
+  } catch (e) {
+    btn.disabled = true;
+    note.textContent = e.message;
+  }
+}
+
+//: Fractions the factor scanner emits that read better as signed percentages.
+const THF_PERCENT_COLUMNS = new Set(["alpha_annual"]);
+
+function thfCell(column, value) {
+  if (value == null || value === "") return `<td class="dim"></td>`;
+  if (THF_PERCENT_COLUMNS.has(column)) {
+    return `<td class="num ${cls(value)}">${fmtPct(value)}</td>`;
+  }
+  return thCell(column, value);
+}
+
+//: The three factors' fixed identity: registry order, label, chart hue. The
+//: hues are the terminal's own series colors with the gold pulled darker so
+//: no line visually outweighs the others; CVD separation, normal-vision
+//: separation and contrast were validated against the panel surface rather
+//: than eyeballed. Color follows the factor everywhere it appears — chart
+//: line, mean chip, loading bar — never its rank in a particular list.
+const THF_FACTORS = [
+  ["MKT", "Market (equal-weight)", "#00c805"],
+  ["MOM", "Momentum 12-1 long-short", "#5ac8fa"],
+  ["LOWVOL", "Low-vol long-short", "#e0b400"],
+];
+
+async function thfRunCandidates() {
+  const src = thfSource();
+  if (!src) return;
+  const box = $("thf-cands");
+  box.innerHTML = `<div class="empty">Downloading the index and running one regression per constituent… a cold run can take a minute.</div>`;
+  $("thf-cand-warn").innerHTML = "";
+  $("thf-context").innerHTML = "";
+  $("thf-profile").style.display = "none";
+  try {
+    const qs = thfParams();
+    qs.delete("source");
+    const d = await api(`/api/v1${src.command}?${qs}`);
+    if (d.warnings && d.warnings.length) {
+      $("thf-cand-warn").innerHTML = `<div class="explain">${escapeHtml(d.warnings[0])}</div>`;
+    }
+    const rows = d.results || [];
+    if (!rows.length) { box.innerHTML = `<div class="empty">Nothing met the gate.</div>`; return; }
+    // Columns are whatever the scanner emitted, so a second factor funnel
+    // needs no table of its own.
+    const cols = Object.keys(rows[0]).filter((c) => c !== "action");
+    box.innerHTML = `<table><thead><tr>${cols.map((c) =>
+      `<th${typeof rows[0][c] === "number" ? ` class="num"` : ""}>${
+        escapeHtml(c.replace(/_/g, " "))}</th>`).join("")}</tr></thead><tbody>` +
+      rows.map((r, i) => `<tr class="clickrow" data-row="${i}" style="cursor:pointer">${
+        cols.map((c) => thfCell(c, r[c])).join("")}</tr>`).join("") +
+      `</tbody></table>`;
+    box.querySelectorAll("tr.clickrow").forEach((tr) => {
+      tr.onclick = () => thfShowProfile(rows[+tr.dataset.row], d.extra || {});
+    });
+    thfRenderContext(d.extra || {});
+    thfRenderFactors(d.extra || {});
+  } catch (e) {
+    box.innerHTML = `<div class="empty">${escapeHtml(e.message)}</div>`;
+  }
+}
+
+function thfRenderContext(x) {
+  const bits = [];
+  if (x.as_of) bits.push(`as of ${escapeHtml(String(x.as_of))}`);
+  if (x.universe) bits.push(`universe ${escapeHtml(String(x.universe))}`);
+  if (x.tested != null) bits.push(`${x.tested} regressions ran`);
+  if (x.thin_dropped) bits.push(`${x.thin_dropped} thin listing(s) dropped before the fit`);
+  if (x.expected_by_chance != null && x.tested != null) {
+    bits.push(`at this gate ≈${x.expected_by_chance} of ${x.tested} clear by luck alone — ` +
+      `read every t-stat above as one draw among ${x.tested}`);
+  }
+  $("thf-context").innerHTML = bits.length
+    ? `<div class="hintline" style="margin-top:8px">${bits.join(" · ")}</div>` : "";
+}
+
+function thfRenderFactors(x) {
+  const series = x.factor_series;
+  const panel = $("thf-factors-panel");
+  if (!series || !Array.isArray(series.dates) || !series.dates.length) {
+    panel.style.display = "none";
+    return;
+  }
+  panel.style.display = "";
+  drawLine("thf-factor-chart", series.dates,
+    THF_FACTORS.filter(([key]) => Array.isArray(series[key]))
+      .map(([key, label, color]) => ({ label, color, data: series[key] })),
+    { fitBox: true });
+  const means = x.factor_means_annual || {};
+  $("thf-factor-means").innerHTML = THF_FACTORS.map(([key, label, color]) => {
+    const m = means[key];
+    return `<span class="panel-note" style="margin-left:0">
+      <span style="display:inline-block;width:9px;height:9px;border-radius:2px;background:${color};margin-right:7px;vertical-align:-1px"></span>
+      ${escapeHtml(label)} ${m != null ? `<span class="mono">${fmtPct(m, true)}/yr</span>` : "n/a"}</span>`;
+  }).join("");
+  const corr = x.factor_corr;
+  $("thf-factor-corr").innerHTML = corr ? `<table><thead><tr><th>corr</th>${
+    THF_FACTORS.map(([key]) => `<th class="num">${key}</th>`).join("")}</tr></thead><tbody>` +
+    THF_FACTORS.map(([a]) => `<tr><td class="dim">${a}</td>${
+      THF_FACTORS.map(([b]) => `<td class="num${a === b ? " dim" : ""}">${
+        corr[a] && corr[a][b] != null ? corr[a][b].toFixed(2) : "—"}</td>`).join("")}</tr>`).join("") +
+    `</tbody></table>` : "";
+}
+
+function thfShowProfile(row, extra) {
+  const panel = $("thf-profile");
+  panel.style.display = "";
+  $("thf-profile-title").textContent = `${row.symbol} — RESIDUAL PROFILE`;
+  const styleShare = typeof row.r_squared === "number" ? Math.round(row.r_squared * 100) : null;
+  const t = typeof row.alpha_tstat === "number" ? row.alpha_tstat : null;
+  $("thf-profile-alpha").innerHTML =
+    `<span class="${cls(row.alpha_annual || 0)}">${fmtPct(row.alpha_annual || 0, true)}/yr residual alpha</span>` +
+    ` (t ${t != null ? (t >= 0 ? "+" : "") + t.toFixed(1) : "n/a"}) over ${row.n_obs || "?"} daily observations.` +
+    (styleShare != null
+      ? ` The style factors explain ${styleShare}% of its daily variance — the residual queued here is the other ${100 - styleShare}%.`
+      : "");
+  const bar = ([key, label, color]) => {
+    const beta = row[`beta_${key.toLowerCase()}`];
+    const bt = row[`beta_${key.toLowerCase()}_tstat`];
+    if (typeof beta !== "number") return "";
+    const mag = Math.min(Math.abs(beta), 2) / 2 * 50;
+    const left = beta >= 0 ? 50 : 50 - mag;
+    const insig = !(typeof bt === "number" && Math.abs(bt) >= 2);
+    return `<div class="thf-bar${insig ? " insig" : ""}">
+      <span class="lbl"><span class="swatch" style="background:${color}"></span>${escapeHtml(label)}</span>
+      <span class="track"><span class="mid"></span><span class="fill" style="left:${left}%;width:${mag}%;background:${color}"></span></span>
+      <span class="val mono">β ${(beta >= 0 ? "+" : "") + beta.toFixed(2)} · t ${
+        typeof bt === "number" ? (bt >= 0 ? "+" : "") + bt.toFixed(1) : "n/a"}${insig ? " · ns" : ""}</span>
+    </div>`;
+  };
+  $("thf-profile-bars").innerHTML = THF_FACTORS.map(bar).join("");
+  $("thf-profile-note").textContent =
+    "Bars run from the centre axis: direction is the loading's sign, width its size (capped at |β| = 2), " +
+    "and a dimmed bar marked “ns” is a loading the regression cannot distinguish from zero (|t| < 2)." +
+    (extra && extra.tested != null && extra.expected_by_chance != null
+      ? ` This t-statistic is one draw among ${extra.tested}; ≈${extra.expected_by_chance} clear the gate by luck.`
+      : "");
+  $("thf-profile-open").onclick = () => openStock(row.symbol, "thesis-factors");
+  panel.scrollIntoView({ behavior: "smooth", block: "nearest" });
+}
+
+async function thfTriageRun() {
+  const box = $("thf-triage");
+  const btn = $("thf-triage-run");
+  btn.disabled = true;
+  box.innerHTML = `<div class="empty">Asking whether each residual has a mechanism, or is just the multiple-testing tax…</div>`;
+  try {
+    const d = await api(`/api/theses/triage?${thfParams()}`, { method: "POST" });
+    thfRenderTriage(d);
+  } catch (e) {
+    box.innerHTML = `<div class="empty">${escapeHtml(e.message)}</div>`;
+  }
+  btn.disabled = false;
+}
+
+function thfRenderTriage(d) {
+  const box = $("thf-triage");
+  const cands = d.candidates || [];
+  if (!cands.length) {
+    box.innerHTML = `<div class="empty">${escapeHtml(
+      d.note || "The model promoted nothing — which is a valid answer.")}</div>`;
+    return;
+  }
+  const ran = thfSources && thfSources.sources.find((s) => s.name === d.source);
+  const srcTag = (leg) => leg.source === "world_knowledge"
+    ? `<span class="badge">needs verifying</span>` : `<span class="dim">from the data</span>`;
+  box.innerHTML =
+    `<div class="explain">${ran ? `<strong>${escapeHtml(ran.label)}</strong> · ` : ""}${
+      escapeHtml(d.disclaimer || "")}</div>` +
+    cands.map((c, i) => `
+      <div class="panel" style="margin-top:10px">
+        <div class="panel-h">
+          <span class="mono">${escapeHtml(c.symbol)}</span>
+          <span class="${c.promote ? "pos" : "dim"}" style="margin-left:10px">${
+            c.promote ? "PROMOTED" : "passed over"}</span>
+          <span class="${c.direction === "long" ? "pos" : c.direction === "short" ? "neg" : "dim"}"
+            style="margin-left:10px">${escapeHtml((c.direction || "neutral").toUpperCase())}</span>
+          <span class="panel-note">confidence ${escapeHtml(c.confidence || "?")} · statistical-artifact risk ${
+            escapeHtml(c.calendar_artifact_risk || "?")}</span>
+          ${c.promote ? `<button class="ghost panel-btn" data-thf-dive="${i}">Deep dive → draft thesis</button>` : ""}
+        </div>
+        ${c.claim_sketch ? `<p class="explain">${escapeHtml(c.claim_sketch)}</p>` : ""}
+        <p class="explain dim">${escapeHtml(c.reason || "")}</p>
+        ${(c.legs || []).map((leg) => `
+          <div class="explain" style="margin:4px 0 0 12px">
+            • ${escapeHtml(leg.claim)} ${srcTag(leg)}
+            ${leg.rejected ? `<span class="neg"> — rejected: ${escapeHtml(leg.rejected)}</span>` : ""}
+            ${leg.if_absent ? `<div class="dim" style="margin-left:14px">if nothing found: ${
+              escapeHtml(leg.if_absent)}</div>` : ""}
+            ${(leg.verify_with || []).map((v) => `
+              <div class="mono dim" style="margin-left:14px">check: ${escapeHtml(v.path)}${
+                v.unknown_command ? ` <span class="neg">(not a real command)</span>` : ""} — ${
+                escapeHtml(v.expect || "")}</div>`).join("")}
+          </div>`).join("")}
+        <div class="msg" id="thf-dive-msg-${i}"></div>
+      </div>`).join("");
+  box.querySelectorAll("[data-thf-dive]").forEach((btn) => {
+    btn.onclick = () => thfDeepDive(cands[+btn.dataset.thfDive], +btn.dataset.thfDive, btn);
+  });
+}
+
+async function thfDeepDive(candidate, i, btn) {
+  const msg = $(`thf-dive-msg-${i}`);
+  btn.disabled = true;
+  msg.textContent = "Trying to refute each leg with live data…";
+  try {
+    const d = await api("/api/theses/deepdive?create_draft=true", {
+      method: "POST",
+      body: {
+        symbol: candidate.symbol,
+        direction: candidate.direction || "neutral",
+        idea_source: candidate.idea_source || (thfSource() && thfSource().name),
+        legs: candidate.legs || [],
+      },
+    });
+    if (d.draft_thesis_id) {
+      msg.innerHTML = `<span class="pos">Draft factor thesis created</span> — ${
+        d.evidence_frozen || 0} evidence snapshot(s), ${d.checks_installed || 0} falsifier(s). ` +
+        `<button class="linkbtn" data-open-thesis="${d.draft_thesis_id}">Review the draft →</button>`;
+      msg.querySelector("[data-open-thesis]").onclick = () => thfOpenThesis(d.draft_thesis_id);
+      await thfLoadTheses();
+    } else {
+      msg.innerHTML = `<span class="dim">The model chose not to proceed:</span> ${
+        escapeHtml((d.dossier && d.dossier.summary) || "no summary")}`;
+    }
+  } catch (e) {
+    msg.textContent = e.message;
+  }
+  btn.disabled = false;
+}
+
+async function thfLoadTheses() {
+  const box = $("thf-list");
+  try {
+    const all = await api("/api/theses");
+    const sourceNames = new Set((thfSources && thfSources.sources || []).map((s) => s.name));
+    const rows = all.filter((t) => sourceNames.has(t.source));
+    if (!rows.length) {
+      box.innerHTML = `<div class="empty">No factor theses yet — promote a residual above to create a draft.</div>`;
+      return;
+    }
+    box.innerHTML = `<table><thead><tr>
+        <th>Title</th><th>Symbol</th><th>Direction</th><th>Status</th><th>Review by</th>
+      </tr></thead><tbody>` + rows.map((t) => `
+      <tr class="clickrow" data-id="${t.id}" style="cursor:pointer">
+        <td>${t.reviewed_at ? "" : `<span class="chip warn">draft</span> `}${escapeHtml(t.title)}</td>
+        <td class="mono">${escapeHtml(t.symbols || "")}</td>
+        <td class="${t.direction === "long" ? "pos" : t.direction === "short" ? "neg" : "dim"}">${
+          escapeHtml(t.direction || "neutral")}</td>
+        <td class="${TH_STATUS[t.status] || "dim"}">${escapeHtml(t.status)}</td>
+        <td class="mono dim">${t.review_by ? escapeHtml(String(t.review_by).slice(0, 10)) : "—"}</td>
+      </tr>`).join("") + `</tbody></table>`;
+    box.querySelectorAll("tr.clickrow").forEach((tr) => {
+      tr.onclick = () => thfOpenThesis(+tr.dataset.id);
+    });
+  } catch (e) {
+    box.innerHTML = `<div class="empty">${escapeHtml(e.message)}</div>`;
+  }
+}
+
+async function thfOpenThesis(id) {
+  document.querySelector('.navbtn[data-view="thesis"]').click();
+  await thShowThesis(id);
+  $("th-detail").scrollIntoView({ behavior: "smooth" });
+}
+
 async function thShowActivity(sym) {
   sym = (sym || $("th-act-symbol").value || "").trim().toUpperCase();
   if (!sym) return;
@@ -9981,6 +10485,7 @@ async function thShowThesis(id) {
 }
 
 function thBindOnce() {
+  $("th-auto-run").onclick = thRunAutomation;
   $("th-run").onclick = thRunCandidates;
   $("th-triage-run").onclick = thTriageRun;
   $("th-act-run").onclick = () => thShowActivity();
@@ -9989,6 +10494,9 @@ function thBindOnce() {
   $("ths-run").onclick = thsRunCandidates;
   $("ths-triage-run").onclick = thsTriageRun;
   $("ths-refresh").onclick = thsLoadTheses;
+  $("thf-run").onclick = thfRunCandidates;
+  $("thf-triage-run").onclick = thfTriageRun;
+  $("thf-refresh").onclick = thfLoadTheses;
 
   $("th-create").onclick = async () => {
     const title = $("th-new-title").value.trim();
@@ -10989,3 +11497,315 @@ $("fg-fl-symbol").onkeydown = (ev) => { if (ev.key === "Enter") $("fg-fl-one").c
 $("fg-mkt-run").onclick = fgRunMarket;
 $("fg-scan-run").onclick = fgRunScan;
 $("fg-scan-symbol").onkeydown = (ev) => { if (ev.key === "Enter") fgRunScan(); };
+
+// ---------- hedge fund viewer ----------
+let hfLoaded = false;
+
+function loadHedgeFundsView() {
+  if (hfLoaded) return;
+  hfLoaded = true;
+  $("hf-query").focus();
+}
+
+function hfMoney(v) {
+  if (v == null) return "-";
+  const a = Math.abs(v);
+  if (a >= 1e9) return "$" + (v / 1e9).toFixed(2) + "B";
+  if (a >= 1e6) return "$" + (v / 1e6).toFixed(1) + "M";
+  return fmt$(v);
+}
+
+function hfBookRow(r, i) {
+  return `<tr>
+    <td class="dim">${i + 1}</td>
+    <td style="text-align:left;white-space:normal;max-width:280px">${escapeHtml(r.issuer || "")}</td>
+    <td class="dim">${escapeHtml(r.class || "")}</td>
+    <td>${r.put_call ? `<span class="fg-kind">${escapeHtml(r.put_call)}</span>` : ""}</td>
+    <td class="mono">${hfMoney(r.value_usd)}</td>
+    <td class="mono">${r.pct_of_book != null ? r.pct_of_book.toFixed(2) + "%" : "-"}</td>
+    <td class="mono">${fgCount(r.shares)}</td>
+    <td class="mono dim">${escapeHtml(r.cusip || "")}</td>
+  </tr>`;
+}
+
+async function hfRunBook() {
+  const q = $("hf-query").value.trim();
+  if (!q) { $("hf-query").focus(); return; }
+  $("hf-note").textContent = `resolving ${q} on EDGAR…`;
+  $("hf-warn").innerHTML = "";
+  $("hf-out").innerHTML = `<div class="empty">Resolving the filer, then reading its newest 13F information table…</div>`;
+  setStatus("HEDGE FUNDS: " + q.toUpperCase());
+  try {
+    const d = await api(`/api/v1/thesis/fund_lookup?query=${encodeURIComponent(q)}&limit=${$("hf-limit").value}`);
+    const x = d.extra || {};
+    $("hf-note").textContent =
+      `${x.filer || "?"} (CIK ${x.cik || "?"}) · period ${x.period || "?"} · filed ${x.filed || "?"} · ` +
+      `${x.reported_positions ?? "?"} positions · ${hfMoney(x.reported_value_usd)} reported`;
+    $("hf-warn").textContent = (d.warnings || []).join(" ");
+    $("hf-out").innerHTML = `<div class="tablewrap"><table>
+      <tr><th>#</th><th>Issuer</th><th>Class</th><th></th><th>Value</th><th>% of book</th><th>Shares</th><th>CUSIP</th></tr>` +
+      d.results.map(hfBookRow).join("") + `</table></div>` +
+      (d.results.length < (x.reported_positions || 0)
+        ? `<div class="hintline">Showing the ${d.results.length} largest of ${x.reported_positions} reported positions — raise Rows for more.</div>`
+        : "");
+    setStatus("HEDGE FUNDS: BOOK READY");
+  } catch (e) {
+    $("hf-note").textContent = "";
+    $("hf-out").innerHTML = `<div class="empty">${escapeHtml(e.message)}</div>`;
+    setStatus("ERR: " + e.message);
+  }
+}
+
+async function hfRunWhoHolds() {
+  const sym = $("hf-wh-symbol").value.trim().toUpperCase();
+  if (!sym) { $("hf-wh-symbol").focus(); return; }
+  const set = $("hf-wh-set").value;
+  $("hf-wh-note").textContent = `scanning ${set === "all" ? "all watched" : set} funds for ${sym}…`;
+  $("hf-wh-out").innerHTML = `<div class="empty">Reading one 13F per watched fund — a cold cache takes a minute per category, several for all.</div>`;
+  setStatus("HEDGE FUNDS: WHO HOLDS " + sym);
+  try {
+    const qs = new URLSearchParams({ symbol: sym });
+    if (set !== "all") qs.set("kind", set);
+    const d = await api(`/api/v1/thesis/notable_holders?${qs}`);
+    const holders = d.results.filter((r) => r.holds === true).length;
+    $("hf-wh-note").textContent = `${sym} · ${holders} of ${d.results.length} watched funds report a position`;
+    $("hf-wh-out").innerHTML = `<div class="tablewrap"><table>
+      <tr><th>Fund</th><th>Kind</th><th>Holds</th><th>Value</th><th>Shares</th><th>Period</th><th>Filed</th><th style="text-align:left">Note</th></tr>` +
+      d.results.map((r) => `<tr>
+        <td style="text-align:left">${escapeHtml(r.fund)}</td>
+        <td><span class="fg-kind">${escapeHtml(r.kind || "")}</span></td>
+        <td class="${r.holds === true ? "pos" : r.holds === false ? "neg" : "dim"}">${r.holds === true ? "yes" : r.holds === false ? "no" : "unknown"}</td>
+        <td class="mono">${hfMoney(r.value_usd)}</td>
+        <td class="mono">${fgCount(r.shares)}</td>
+        <td class="mono dim">${escapeHtml(r.period || "")}</td>
+        <td class="mono dim">${escapeHtml(r.filed || "")}</td>
+        <td style="text-align:left" class="dim">${escapeHtml(r.note || "")}</td>
+      </tr>`).join("") + `</table></div>` +
+      `<div class="hintline">${escapeHtml((d.warnings || []).join(" "))}</div>`;
+    setStatus("HEDGE FUNDS: SCAN READY");
+  } catch (e) {
+    $("hf-wh-note").textContent = "";
+    $("hf-wh-out").innerHTML = `<div class="empty">${escapeHtml(e.message)}</div>`;
+    setStatus("ERR: " + e.message);
+  }
+}
+
+$("hf-run").onclick = hfRunBook;
+$("hf-query").onkeydown = (ev) => { if (ev.key === "Enter") hfRunBook(); };
+$("hf-quick").querySelectorAll("[data-hf-q]").forEach((c) => {
+  c.onclick = () => { $("hf-query").value = c.dataset.hfQ; hfRunBook(); };
+});
+$("hf-wh-run").onclick = hfRunWhoHolds;
+$("hf-wh-symbol").onkeydown = (ev) => { if (ev.key === "Enter") hfRunWhoHolds(); };
+
+// --- collective tab: the watched books merged into one consensus table ------
+document.querySelectorAll("#hf-tabs .tab").forEach((t) => {
+  t.onclick = () => {
+    document.querySelectorAll("#hf-tabs .tab").forEach((x) => x.classList.toggle("active", x === t));
+    document.querySelectorAll(".hftab").forEach((p) => p.classList.toggle("active", p.id === "hftab-" + t.dataset.hftab));
+  };
+});
+
+async function hfcRun() {
+  $("hfc-note").textContent = "reading one 13F per fund…";
+  $("hfc-warn").innerHTML = "";
+  $("hfc-out").innerHTML = `<div class="empty">Reading the newest 13F of every fund in the set — a cold cache takes a minute.</div>`;
+  setStatus("HEDGE FUNDS: COLLECTIVE BOOK");
+  try {
+    // The set select's values are the backend's watchlist categories
+    // (kind=quant/value/trend/…); "all" sends no filter.
+    const qs = new URLSearchParams({ min_funds: $("hfc-min").value, limit: $("hfc-limit").value });
+    const set = $("hfc-set").value;
+    if (set !== "all") qs.set("kind", set);
+    const d = await api(`/api/v1/thesis/fund_collective?${qs}`);
+    const x = d.extra || {};
+    const cov = x.funds || [];
+    $("hfc-note").textContent =
+      `${cov.length} books · ${hfMoney(x.combined_book_value_usd)} combined · ` +
+      `${x.issuers_shown} of ${x.issuers_total} issuers · periods ${(x.periods || []).join(", ") || "?"}`;
+    $("hfc-warn").textContent = (d.warnings || []).join(" ");
+    const skipped = (x.skipped || []).map((s) => `${s.fund}: ${s.note}`).join(" · ");
+    $("hfc-out").innerHTML = `<div class="tablewrap"><table>
+      <tr><th>#</th><th style="text-align:left">Issuer</th><th>Funds</th><th>Conviction ≥1%</th><th>Combined</th><th style="text-align:left">Held by</th></tr>` +
+      d.results.map((r, i) => `<tr>
+        <td class="dim">${i + 1}</td>
+        <td style="text-align:left;white-space:normal;max-width:260px">${escapeHtml(r.issuer || "")}</td>
+        <td class="mono">${r.funds_holding}</td>
+        <td class="mono ${r.conviction_holders ? "pos" : "dim"}">${r.conviction_holders}</td>
+        <td class="mono">${hfMoney(r.combined_value_usd)}</td>
+        <td style="text-align:left;white-space:normal;max-width:420px" class="dim">${escapeHtml(r.held_by || "")}</td>
+      </tr>`).join("") + `</table></div>` +
+      `<div class="hintline">Each fund's book: ` +
+      escapeHtml(cov.map((f) => `${f.fund} ${hfMoney(f.long_value_usd)} (${f.period || "?"})`).join(" · ")) +
+      (skipped ? ` — skipped: ${escapeHtml(skipped)}` : "") + `</div>`;
+    setStatus("HEDGE FUNDS: COLLECTIVE READY");
+  } catch (e) {
+    $("hfc-note").textContent = "";
+    $("hfc-out").innerHTML = `<div class="empty">${escapeHtml(e.message)}</div>`;
+    setStatus("ERR: " + e.message);
+  }
+}
+
+$("hfc-run").onclick = hfcRun;
+
+// --- history tab: one filer's book through time, recorded as it is read ----
+async function hfhRun() {
+  const q = $("hfh-query").value.trim();
+  if (!q) { $("hfh-query").focus(); return; }
+  $("hfh-note").textContent = `resolving ${q} on EDGAR…`;
+  $("hfh-warn").innerHTML = "";
+  $("hfh-matrix").innerHTML = "";
+  $("hfh-out").innerHTML = `<div class="empty">Reading one 13F per quarter — quarters not yet on record come from EDGAR…</div>`;
+  setStatus("HEDGE FUNDS: HISTORY " + q.toUpperCase());
+  try {
+    const d = await api(`/api/v1/thesis/fund_history?query=${encodeURIComponent(q)}&quarters=${$("hfh-quarters").value}`);
+    const x = d.extra || {};
+    $("hfh-note").textContent =
+      `${x.filer || "?"} (CIK ${x.cik || "?"}) · ${d.results.length} of ${x.quarters_available} quarters on EDGAR · ` +
+      (x.newly_recorded ? `${x.newly_recorded} newly recorded` : "all served from local record");
+    $("hfh-warn").textContent = (d.warnings || []).join(" ");
+    $("hfh-out").innerHTML = `<div class="tablewrap"><table>
+      <tr><th>Period</th><th>Filed</th><th>Positions</th><th>Issuers</th><th>Long value</th><th style="text-align:left">Top holding</th><th>% of book</th><th>New</th><th>Exited</th></tr>` +
+      d.results.map((r) => `<tr>
+        <td class="mono">${escapeHtml(r.period || "")}</td>
+        <td class="mono dim">${escapeHtml(r.filed || "")}</td>
+        <td class="mono">${r.reported_positions}</td>
+        <td class="mono">${r.issuers}</td>
+        <td class="mono">${hfMoney(r.long_value_usd)}</td>
+        <td style="text-align:left;white-space:normal;max-width:240px">${escapeHtml(r.top_holding || "")}</td>
+        <td class="mono">${r.top_pct_of_book != null ? r.top_pct_of_book.toFixed(1) + "%" : "-"}</td>
+        <td class="mono ${r.new_positions ? "pos" : "dim"}">${r.new_positions ?? "-"}</td>
+        <td class="mono ${r.closed_positions ? "neg" : "dim"}">${r.closed_positions ?? "-"}</td>
+      </tr>`).join("") + `</table></div>`;
+    hfhRenderMatrix(x);
+    setStatus("HEDGE FUNDS: HISTORY READY");
+  } catch (e) {
+    $("hfh-note").textContent = "";
+    $("hfh-out").innerHTML = `<div class="empty">${escapeHtml(e.message)}</div>`;
+    setStatus("ERR: " + e.message);
+  }
+}
+
+function hfhRenderMatrix(x) {
+  const tp = x.top_positions || [];
+  if (!tp.length) return;
+  const periods = (tp[0].series || []).map((s) => s.period);
+  $("hfh-matrix").innerHTML =
+    `<div class="hintline" style="margin-bottom:6px">Today's top holdings, traced back — % of the long book each quarter. A dash means the issuer was not in the book.</div>` +
+    `<div class="tablewrap"><table>
+      <tr><th style="text-align:left">Issuer</th>${periods.map((p) => `<th class="mono">${escapeHtml((p || "").slice(0, 7))}</th>`).join("")}</tr>` +
+    tp.map((row) => `<tr>
+      <td style="text-align:left;white-space:normal;max-width:240px">${escapeHtml(row.issuer || "")}</td>` +
+      row.series.map((s) => `<td class="mono ${s.pct_of_book == null ? "dim" : ""}">${s.pct_of_book == null ? "—" : s.pct_of_book.toFixed(1) + "%"}</td>`).join("") +
+    `</tr>`).join("") + `</table></div>`;
+}
+
+$("hfh-run").onclick = hfhRun;
+$("hfh-query").onkeydown = (ev) => { if (ev.key === "Enter") hfhRun(); };
+
+// ---------- sentiment NLP ----------
+// Claude reads the headlines instead of the word list. Strictly press-to-run:
+// opening the tab asks only the free /sentiment/nlp/status endpoint (is a key
+// configured, which model would serve), and the paid /sentiment/nlp/run call
+// happens exactly when ▶ is pressed — one API call per press, tokens reported
+// back on the badge so the cost of a press is never a mystery.
+let snStatusLoaded = false;
+
+async function loadNlpSentimentInit() {
+  if (snStatusLoaded) return;
+  snStatusLoaded = true;
+  try {
+    const d = await api("/api/v1/sentiment/nlp/status");
+    const s = (d.results || [])[0] || {};
+    if (s.enabled) {
+      $("sn-status").textContent = `ready · ${s.model} · up to ${s.max_headlines} headlines per press`;
+      $("sn-run").disabled = false;
+    } else {
+      $("sn-status").textContent = "switched off";
+      $("sn-summary").innerHTML = `<div class="empty">${escapeHtml(s.reason || "Not configured.")}</div>`;
+    }
+  } catch (e) {
+    snStatusLoaded = false; // a re-open retries the check
+    $("sn-status").textContent = "status check failed";
+    $("sn-summary").innerHTML = `<div class="empty">${escapeHtml(e.message)}</div>`;
+  }
+}
+
+async function snRun() {
+  const sym = $("sn-symbol").value.trim().toUpperCase();
+  const btn = $("sn-run");
+  btn.disabled = true;
+  $("sn-warn").innerHTML = "";
+  $("sn-usage").style.display = "none";
+  $("sn-summary").innerHTML =
+    `<div class="empty">Scoring ${sym ? sym + "'s stories" : "the market wire"} with the model — one API call…</div>`;
+  setStatus("NLP SENTIMENT: SCORING…");
+  try {
+    const qs = sym ? `?symbol=${encodeURIComponent(sym)}&limit=20` : "?limit=20";
+    const d = await api(`/api/v1/sentiment/nlp/run${qs}`);
+    renderNlpRun(d);
+    setStatus("NLP SENTIMENT: DONE");
+  } catch (e) {
+    $("sn-summary").innerHTML = `<div class="empty">${escapeHtml(e.message)}</div>`;
+    setStatus("ERR: " + e.message);
+  } finally {
+    btn.disabled = false;
+  }
+}
+
+function renderNlpRun(d) {
+  const x = d.extra || {};
+  const agg = x.aggregate || {};
+  const [lbl, color] = SENTI_LBL[agg.label] || SENTI_LBL.neutral;
+
+  const u = x.usage || {};
+  if (u.input_tokens != null) {
+    $("sn-usage").textContent = `${u.input_tokens} in / ${u.output_tokens} out tokens` +
+      (u.estimated_cost_usd != null ? ` · ~$${Number(u.estimated_cost_usd).toFixed(4)}` : "");
+    $("sn-usage").style.display = "";
+  }
+
+  $("sn-summary").innerHTML = `
+    <div class="senti-hero">
+      <div>
+        <div class="senti-word" style="color:${color}">${lbl}</div>
+        <div class="senti-num mono">${fmtScore(agg.score)}</div>
+      </div>
+      <div class="senti-meterwrap">${sentiMeterHtml(agg.score)}</div>
+    </div>
+    <p class="explain" style="margin-top:12px">${escapeHtml(agg.reading || "")}</p>
+    <div class="metrics" style="margin-top:14px">
+      ${[["Bullish", agg.bullish, "pos"], ["Bearish", agg.bearish, "neg"],
+         ["Neutral", agg.neutral, ""], ["Headlines", agg.articles, ""]]
+        .map(([k, v, c]) => `<div class="metric"><div class="k">${k}</div><div class="v ${c}">${v ?? 0}</div></div>`).join("")}
+    </div>`;
+
+  const rows = d.results || [];
+  const agree = x.agreement_rate;
+  $("sn-compare-note").textContent = (x.note ? x.note + " · " : "") +
+    (agree != null ? `the two scorers agree on ${Math.round(agree * 100)}% of headlines` : "");
+  $("sn-compare").innerHTML = rows.length ? `<div class="tablewrap"><table>
+    <tr><th style="text-align:left">Headline</th><th>Model</th><th>Dictionary</th><th style="text-align:left">Model's rationale</th></tr>
+    ${rows.map((r) => {
+      const differs = r.score != null && r.label !== r.lex_label;
+      const badge = (score, label) => label == null ? `<span class="dim">—</span>` :
+        `<span class="mono ${label === "bullish" ? "pos" : label === "bearish" ? "neg" : "dim"}">${fmtScore(score)} ${escapeHtml(String(label).toUpperCase())}</span>`;
+      return `<tr${differs ? ` title="The scorers disagree on this one"` : ""}>
+        <td style="text-align:left">${r.url
+          ? `<a href="${escapeHtml(String(r.url))}" target="_blank" rel="noopener">${escapeHtml(String(r.title || ""))}</a>`
+          : escapeHtml(String(r.title || ""))}
+          ${differs ? `<span class="fg-kind" style="margin-left:6px">differs</span>` : ""}</td>
+        <td>${badge(r.score, r.score == null ? null : r.label)}</td>
+        <td>${badge(r.lex_score, r.lex_label)}</td>
+        <td style="text-align:left" class="dim">${escapeHtml(String(r.rationale || ""))}</td>
+      </tr>`;
+    }).join("")}
+  </table></div>` : `<div class="empty">The model returned no scores.</div>`;
+
+  if ((d.warnings || []).length) {
+    $("sn-warn").innerHTML = `<div class="hintline">${escapeHtml(d.warnings.join(" "))}</div>`;
+  }
+}
+
+$("sn-run").onclick = snRun;
+$("sn-symbol").onkeydown = (ev) => { if (ev.key === "Enter") snRun(); };

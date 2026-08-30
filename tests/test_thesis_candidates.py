@@ -613,3 +613,143 @@ def test_installing_a_falsifier_still_logs_the_candidate_that_produced_it(
     assert isinstance(recorded["candidate"], dict)
     assert recorded["candidate"]["symbol"] == "AAPL"
     assert recorded["draft_thesis_id"] == response.json()["draft_thesis_id"]
+
+
+# --------------------------------------------------------------------------- #
+# Factor investing
+# --------------------------------------------------------------------------- #
+def _factor_analysis(**assets):
+    return {
+        "as_of": "2026-08-19",
+        "names": {sym: "{} Corp".format(sym.title()) for sym in assets},
+        "thin_dropped": 0,
+        "factor_means_annual": {"MKT": 0.08, "MOM": 0.02, "LOWVOL": -0.01},
+        "assets": assets,
+    }
+
+
+def _regression(alpha_annual, alpha_tstat, **overrides):
+    reg = {
+        "alpha_annual": alpha_annual,
+        "alpha_tstat": alpha_tstat,
+        "r_squared": 0.31,
+        "n_obs": 240,
+        "betas": {"MKT": 1.05, "MOM": 0.40, "LOWVOL": -0.20},
+        "tstats": {"MKT": 9.0, "MOM": 2.5, "LOWVOL": -1.1},
+    }
+    reg.update(overrides)
+    return reg
+
+
+def test_factor_investing_gates_on_alpha_t_and_records(monkeypatch):
+    analysis = _factor_analysis(
+        WIN=_regression(0.42, 3.1),
+        LOSE=_regression(-0.30, -3.4),
+        MEH=_regression(0.05, 0.6),
+        DEAD={"error": "insufficient overlapping observations"},
+    )
+    monkeypatch.setattr(candidates, "_factor_regressions",
+                        lambda index, lookback_days: analysis)
+    _fake_profiles(monkeypatch, {
+        "WIN": {"marketCap": 5_000_000_000, "sector": "Industrials"},
+        "LOSE": {"marketCap": 2_000_000_000, "sector": "Energy"},
+    })
+    memory = _capture_memory(monkeypatch)
+
+    result = candidates.factor_investing(index="sp500", min_alpha_tstat=2.0, limit=10)
+    rows = result.data
+
+    # Strongest |t| first, either sign; the sub-gate row and the failed
+    # regression never surface.
+    assert [row["symbol"] for row in rows] == ["LOSE", "WIN"]
+    assert rows[0]["family"] == "negative_residual_alpha"
+    assert rows[1]["family"] == "positive_residual_alpha"
+    # The loadings ride along, and the profile filled what the panel lacks.
+    assert rows[1]["beta_mom"] == 0.40 and rows[1]["beta_mom_tstat"] == 2.5
+    assert rows[1]["market_cap"] == 5_000_000_000
+    assert rows[1]["sector"] == "Industrials"
+    # The t-stat is the score, and the tested count is the denominator the
+    # disclaimer tells the reader to divide by.
+    assert rows[0]["score"] == 3.4
+    assert result.extra["tested"] == 3
+    # 3 tested at |t| >= 2.0 -> 3 * erfc(2/sqrt(2)) ~= 0.14, the page's
+    # "cleared by luck" denominator.
+    assert result.extra["expected_by_chance"] == 0.1
+    assert memory["family"] == sources.FACTOR_INVESTING
+    assert memory["rows"][0]["known_on"] == result.extra["as_of"] == "2026-08-19"
+
+
+def test_factor_investing_keeps_one_share_class_per_company(monkeypatch):
+    analysis = _factor_analysis(
+        GOOGL=_regression(0.20, 2.5),
+        GOOG=_regression(0.21, 2.6),
+    )
+    analysis["names"] = {"GOOGL": "Alphabet Inc. (Class A)",
+                         "GOOG": "Alphabet Inc. (Class C)"}
+    monkeypatch.setattr(candidates, "_factor_regressions",
+                        lambda index, lookback_days: analysis)
+    _fake_profiles(monkeypatch, {})
+    _capture_memory(monkeypatch)
+
+    result = candidates.factor_investing(index="sp500")
+
+    # Both classes clear the gate; the stronger |t| keeps the only slot.
+    assert [row["symbol"] for row in result.data] == ["GOOG"]
+
+
+def test_factor_investing_says_when_nothing_clears_the_gate(monkeypatch):
+    analysis = _factor_analysis(MEH=_regression(0.05, 0.6))
+    monkeypatch.setattr(candidates, "_factor_regressions",
+                        lambda index, lookback_days: analysis)
+
+    from backend.core.errors import EmptyDataError
+
+    with pytest.raises(EmptyDataError):
+        candidates.factor_investing(index="sp500", min_alpha_tstat=2.0)
+
+
+def test_factor_regressions_builds_from_the_panel_and_drops_thin_listings(monkeypatch):
+    import numpy as np
+
+    rng = np.random.default_rng(7)
+    dates = pd.bdate_range("2025-06-02", periods=260)
+    closes = {}
+    for i in range(9):
+        rets = rng.normal(0.0004, 0.01, len(dates))
+        closes["S{}".format(i)] = 100 * np.cumprod(1 + rets)
+    # One symbol with a large idiosyncratic drift the factors cannot claim.
+    closes["WIN"] = 100 * np.cumprod(1 + rng.normal(0.004, 0.01, len(dates)))
+    panel = pd.DataFrame(closes, index=dates)
+    # A listing that joined the window late: regressed panels intersect dates,
+    # so left unfiltered it would truncate everyone else's history to its own.
+    panel.loc[panel.index[:200], "S0"] = float("nan")
+
+    members = pd.DataFrame({"symbol": list(closes),
+                            "name": ["{} Corp".format(s) for s in closes]})
+
+    from backend.extensions import screener
+    from backend.providers import markets
+
+    monkeypatch.setattr(markets, "index_constituents", lambda index: members)
+    monkeypatch.setattr(screener, "_close_panel_bulk",
+                        lambda symbols, start: panel[sorted(symbols)])
+
+    # __wrapped__ skips the daily cache so the synthetic panel is what runs.
+    analysis = candidates._factor_regressions.__wrapped__("sp500", 420)
+
+    assert analysis["thin_dropped"] == 1 and "S0" not in analysis["assets"]
+    assert analysis["as_of"] == str(dates[-1].date())
+    assert set(analysis["factor_means_annual"]) == {"MKT", "MOM", "LOWVOL"}
+    # The chartable factor series: weekly-sampled growth of $1, one value per
+    # date per factor, always ending on the as_of bar.
+    series = analysis["factor_series"]
+    assert series["dates"][-1] == analysis["as_of"]
+    assert all(len(series[k]) == len(series["dates"])
+               for k in ("MKT", "MOM", "LOWVOL"))
+    assert analysis["factor_corr"]["MKT"]["MKT"] == 1.0
+    regressed = {sym: reg for sym, reg in analysis["assets"].items()
+                 if "error" not in reg}
+    assert set(regressed) == {"S{}".format(i) for i in range(1, 9)} | {"WIN"}
+    # The drifter owns the largest residual once the style factors are stripped.
+    assert max(regressed, key=lambda sym: regressed[sym]["alpha_annual"]) == "WIN"
+    assert regressed["WIN"]["alpha_annual"] > 0

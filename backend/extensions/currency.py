@@ -13,6 +13,12 @@ from ..providers import intl, yahoo
 
 MAJORS = ["EUR", "GBP", "JPY", "CHF", "CAD", "AUD", "NZD", "CNY", "SEK", "NOK", "MXN", "BRL", "INR", "KRW"]
 
+# The board's default rows, in the market's conventional orientation — EUR/USD,
+# not USD/EUR — which is why this is its own command rather than a snapshots
+# call: snapshots put one base on the left of every pair.
+CONVENTIONAL_PAIRS = ["EURUSD", "GBPUSD", "USDJPY", "USDCHF", "USDCAD",
+                      "AUDUSD", "NZDUSD", "EURGBP", "EURJPY", "USDCNY"]
+
 
 @command("/currency/search", providers=("frankfurter", "yahoo"), summary="Available currencies/pairs")
 def currency_search(query: Optional[str] = None, provider: Optional[str] = None) -> Result:
@@ -72,6 +78,33 @@ def currency_reference_rates(currencies: str = "USD,GBP,JPY,CHF,CAD,AUD,CNY",
     if src == "frankfurter":
         return Result(intl.fx_latest("EUR", currencies), provider=src)
     return Result(intl.ecb_reference_rates(currencies, start_date, end_date), provider=src)
+
+
+@command("/currency/pairs", providers=("yahoo",),
+         summary="Major-pair board: last, day change, day and 52-week ranges")
+def currency_pairs(pairs: Optional[str] = None, provider: Optional[str] = None) -> Result:
+    """One quote per pair; ``change_percent`` is a fraction, like every quote."""
+    src = resolve_provider(provider, ("yahoo",))
+    rows, warnings = [], []
+    for sym in norm_symbols(pairs or ",".join(CONVENTIONAL_PAIRS)):
+        ticker = sym if ("=" in sym or "-" in sym) else sym + "=X"
+        try:
+            q = yahoo.quote(ticker)
+        except Exception as exc:  # noqa: BLE001
+            warnings.append("{}: {}".format(sym, exc))
+            continue
+        code = sym.replace("=X", "")
+        rows.append({
+            "pair": "{}/{}".format(code[:3], code[3:]) if len(code) == 6 else code,
+            "symbol": code,
+            "rate": q.get("last_price"),
+            "change_percent": q.get("change_percent"),
+            "day_low": q.get("low"), "day_high": q.get("high"),
+            "year_low": q.get("year_low"), "year_high": q.get("year_high"),
+        })
+    if not rows:
+        raise EmptyDataError("No FX quotes. {}".format("; ".join(warnings)))
+    return Result(rows, provider=src, warnings=warnings)
 
 
 @command("/currency/snapshots", providers=("frankfurter", "yahoo"),

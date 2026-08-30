@@ -274,6 +274,7 @@ PARAM_DOCS: Dict[str, str] = {
     "category": "Filter to one category: a CoinGecko category slug for crypto/market, a news desk name (markets, policy, energy…) for news/sources.",
     "base": "Base currency code, e.g. USD.",
     "counter_currencies": "Comma-separated quote currencies; defaults to the majors.",
+    "pairs": "Comma-separated FX pairs like EURUSD,USDJPY; defaults to the conventional majors.",
     "currencies": "Comma-separated currency codes.",
     "curve": "Treasury curve flavour: nominal, bill, real, long_term, real_long_term.",
     "region": "us for the Treasury curve, eu for the ECB AAA curve.",

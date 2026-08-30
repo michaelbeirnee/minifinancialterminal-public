@@ -10,6 +10,8 @@ import tempfile
 _db_fd, _db_path = tempfile.mkstemp(suffix=".db")
 os.environ["MFT_DATABASE_URL"] = f"sqlite:///{_db_path}"
 os.environ["MFT_CACHE_DIR"] = tempfile.mkdtemp()
+# Background provider sweeps would make unrelated API tests nondeterministic.
+os.environ["MFT_IDEA_SWEEP_INTERVAL_HOURS"] = "0"
 
 import pytest
 from fastapi.testclient import TestClient

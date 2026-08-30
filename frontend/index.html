@@ -54,6 +54,7 @@
           <button class="navbtn active" data-view="market">Markets</button>
           <button class="navbtn" data-view="sectors">Sectors</button>
           <button class="navbtn" data-view="assets">Assets</button>
+          <button class="navbtn" data-href="/currencies">Currencies ↗</button>
           <button class="navbtn" data-view="news">News</button>
           <button class="navbtn" data-view="calendar">Calendar</button>
           <button class="navbtn" data-view="sentiment">Sentiment</button>
@@ -66,8 +67,10 @@
           <button class="navbtn" data-view="screener">Screener</button>
           <button class="navbtn" data-view="thesis">Thesis — Stocks</button>
           <button class="navbtn" data-view="thesis-sectors">Thesis — Sectors</button>
+          <button class="navbtn" data-view="thesis-factors">Thesis — Factors</button>
           <button class="navbtn" data-view="flagged">Flagged</button>
           <button class="navbtn" data-view="factors">Insights</button>
+          <button class="navbtn" data-view="hedgefunds">Hedge Fund Viewer</button>
         </div>
       </div>
       <div class="nav-group" data-group="RESEARCH">
@@ -1137,6 +1140,18 @@
           and the conditions that would prove it wrong.</p>
 
         <div class="panel">
+          <div class="panel-h">AUTOMATIC FUNNELS
+            <span id="th-auto-note" class="panel-note">checking the daily sweep…</span>
+            <button id="th-auto-run" class="ghost panel-btn">Run eligible now</button>
+          </div>
+          <p class="hintline">Registry-approved deterministic funnels only. The sweep records
+            attention candidates and failures; it never calls AI triage, promotes an idea, or
+            creates a thesis.</p>
+          <div id="th-auto-summary"><div class="empty">Loading the latest sweep…</div></div>
+          <div id="th-auto-candidates" class="th-auto-candidates" hidden></div>
+        </div>
+
+        <div class="panel">
           <div class="panel-h">CANDIDATES
             <span id="th-cand-note" class="panel-note">loading idea sources…</span>
           </div>
@@ -1284,6 +1299,68 @@
           </div>
           <div id="ths-msg" class="msg"></div>
           <div id="ths-list" class="tablewrap"><div class="empty">No sector theses yet.</div></div>
+        </div>
+      </section>
+
+      <!-- Factor-investing thesis generation -->
+      <section id="view-thesis-factors" class="view">
+        <h1>Thesis Generation — Factor Investing</h1>
+        <p class="lede">Regress every constituent of an index on style factors built from that
+          same universe, and queue the names whose returns the factors cannot explain. Residual
+          alpha is a statistical leftover, never a recommendation — at the default gate a large
+          universe clears several names by chance alone, and the loadings on each row show how
+          much of the run was style rather than story.</p>
+
+        <div class="panel">
+          <div class="panel-h">FACTOR CANDIDATES
+            <span id="thf-cand-note" class="panel-note">loading factor idea sources…</span>
+          </div>
+          <div class="row">
+            <select id="thf-source"></select>
+            <button id="thf-run" class="primary">Run the regressions</button>
+          </div>
+          <div class="row" id="thf-params"></div>
+          <div id="thf-cand-warn"></div>
+          <div id="thf-cands" class="tablewrap"><div class="empty">Choose a factor idea source, then press “Run the regressions”.</div></div>
+          <div id="thf-context"></div>
+        </div>
+
+        <div class="panel" id="thf-factors-panel" style="display:none">
+          <div class="panel-h">THE FACTORS THEMSELVES
+            <span class="panel-note">growth of $1 in each long-short proxy over the lookback — what “style” meant in this universe while the residuals formed</span>
+          </div>
+          <div class="pg-chartbox"><canvas id="thf-factor-chart"></canvas></div>
+          <div class="row" id="thf-factor-means" style="gap:18px;margin-top:12px"></div>
+          <div id="thf-factor-corr" class="tablewrap" style="max-width:420px"></div>
+        </div>
+
+        <div class="panel" id="thf-profile" style="display:none">
+          <div class="panel-h"><span id="thf-profile-title">RESIDUAL PROFILE</span>
+            <button id="thf-profile-open" class="ghost panel-btn">Open the research view →</button>
+          </div>
+          <p id="thf-profile-alpha" class="explain"></p>
+          <div id="thf-profile-bars"></div>
+          <p id="thf-profile-note" class="hintline"></p>
+        </div>
+
+        <div class="panel">
+          <div class="panel-h">AI TRIAGE — IS THE RESIDUAL A STORY?
+            <span class="panel-note">one model call · must name the mechanism behind the residual, a catalyst, and what would show it was factor exposure after all</span>
+          </div>
+          <div class="row">
+            <button id="thf-triage-run" class="primary" disabled>Triage the candidates</button>
+            <span id="thf-triage-note" class="panel-note" style="margin-left:0">checking availability…</span>
+          </div>
+          <div id="thf-triage"></div>
+        </div>
+
+        <div class="panel">
+          <div class="panel-h">MY FACTOR THESES
+            <span class="panel-note">drafts retain the source, direction, frozen evidence and live falsifiers</span>
+            <button id="thf-refresh" class="ghost panel-btn">Refresh</button>
+          </div>
+          <div id="thf-msg" class="msg"></div>
+          <div id="thf-list" class="tablewrap"><div class="empty">No factor theses yet.</div></div>
         </div>
       </section>
 
@@ -1694,6 +1771,7 @@
         <div class="tabs" id="se-tabs">
           <button class="tab active" data-setab="market">Overall market</button>
           <button class="tab" data-setab="assets">Your stocks &amp; sectors</button>
+          <button class="tab" data-setab="nlp">Sentiment NLP</button>
         </div>
 
         <!-- ---- Overall market: the whole newswire, one mood ---- -->
@@ -1787,6 +1865,30 @@
           <div id="sa-feed" class="feed"><div class="empty">Analyze a ticker, or open a sector's stories above.</div></div>
         </div>
         </div><!-- /setab-assets -->
+
+        <!-- ---- Sentiment NLP: Claude reads the headlines, press-to-run ---- -->
+        <div id="setab-nlp" class="setab">
+        <p class="hintline" style="margin:0 0 14px">The same headlines read by a language model instead of a word list — it catches what the dictionary can't ("falls <i>despite</i> record profits"). Nothing runs until you press the button: each press is one API call and spends Anthropic tokens.</p>
+
+        <div class="panel">
+          <div class="panel-h">MODEL-READ SENTIMENT
+            <span id="sn-status" class="panel-note">checking availability…</span>
+          </div>
+          <div class="row wrap">
+            <input id="sn-symbol" class="mono" style="width:180px;text-transform:uppercase" placeholder="Ticker (blank = market wire)" />
+            <button id="sn-run" class="primary" disabled>▶ Run NLP scoring</button>
+            <span id="sn-usage" class="badge" style="display:none"></span>
+          </div>
+          <div class="hintline" style="margin:6px 0 0">One press sends up to 20 recent headlines to Claude in a single request — a ticker's stories, or the merged market wire when the box is blank. Results are not cached: every press is a fresh call.</div>
+          <div id="sn-warn"></div>
+          <div id="sn-summary"><div class="empty">Press ▶ Run to score the current headlines with the model.</div></div>
+        </div>
+
+        <div class="panel">
+          <div class="panel-h">MODEL vs DICTIONARY <span id="sn-compare-note" class="panel-note"></span></div>
+          <div id="sn-compare"><div class="empty">Runs appear here — every headline with both scores, and where the two disagree.</div></div>
+        </div>
+        </div><!-- /setab-nlp -->
       </section>
 
       <!-- Volatility -->
@@ -2351,6 +2453,133 @@
               </div>
             </div>
             <p class="explain">Research and education only — not investment advice. Conversations live in this browser tab and are not saved.</p>
+          </div>
+        </div>
+      </section>
+
+      <!-- ============ HEDGE FUND VIEWER ============ -->
+      <section id="view-hedgefunds" class="view">
+        <h1>Hedge Fund Viewer</h1>
+        <p class="lede" style="max-width:680px">What the big money reports owning. Look up any 13F filer — hedge funds, activists, sovereign wealth funds — and read their newest reported US equity book, or ask which watched funds hold a given stock. Mind the lag: a 13F is a quarterly snapshot of long US-listed positions only, filed up to 45 days after quarter end. Shorts, bonds, privates and non-US listings are invisible.</p>
+
+        <div class="tabs" id="hf-tabs" style="max-width:560px">
+          <button class="tab active" data-hftab="viewer">Fund viewer</button>
+          <button class="tab" data-hftab="collective">Collective</button>
+          <button class="tab" data-hftab="history">History</button>
+        </div>
+
+        <div id="hftab-viewer" class="hftab active">
+        <div class="panel">
+          <div class="panel-h">FUND 13F BOOK <span id="hf-note" class="panel-note"></span></div>
+          <div class="row wrap">
+            <input id="hf-query" placeholder="Fund name — e.g. Pershing Square, Renaissance Technologies" style="min-width:320px">
+            <label class="inline-label">Rows
+              <select id="hf-limit">
+                <option value="25" selected>25</option>
+                <option value="50">50</option>
+                <option value="100">100</option>
+                <option value="250">250</option>
+              </select>
+            </label>
+            <button id="hf-run" class="primary">Load book</button>
+          </div>
+          <div class="chiprow" id="hf-quick">
+            <button class="chip sm" data-hf-q="Pershing Square Capital">Pershing Square</button>
+            <button class="chip sm" data-hf-q="Elliott Investment Management">Elliott</button>
+            <button class="chip sm" data-hf-q="Third Point LLC">Third Point</button>
+            <button class="chip sm" data-hf-q="Starboard Value">Starboard</button>
+            <button class="chip sm" data-hf-q="Icahn Carl">Icahn</button>
+            <button class="chip sm" data-hf-q="Berkshire Hathaway">Berkshire</button>
+            <button class="chip sm" data-hf-q="Norges Bank">Norges Bank</button>
+            <button class="chip sm" data-hf-q="Public Investment Fund">PIF (Saudi)</button>
+            <button class="chip sm" data-hf-q="Renaissance Technologies">Renaissance</button>
+            <button class="chip sm" data-hf-q="Bridgewater Associates">Bridgewater</button>
+            <button class="chip sm" data-hf-q="Tiger Global Management">Tiger Global</button>
+            <button class="chip sm" data-hf-q="Baupost Group">Baupost</button>
+          </div>
+          <div id="hf-warn" class="hintline"></div>
+          <div id="hf-out" class="tablewrap"><div class="empty">Type a fund name and press Load book, or pick one above. The name is resolved against EDGAR's filer register, so any institution above the $100M 13F threshold works.</div></div>
+        </div>
+
+        <div class="panel">
+          <div class="panel-h">WHO HOLDS A STOCK <span id="hf-wh-note" class="panel-note"></span></div>
+          <div class="row wrap">
+            <input id="hf-wh-symbol" placeholder="Ticker — e.g. MGM" style="width:180px">
+            <label class="inline-label">Funds
+              <select id="hf-wh-set">
+                <option value="all" selected>All watched (~65)</option>
+                <option value="quant">Quant</option>
+                <option value="value">Value</option>
+                <option value="trend">Trend / TA</option>
+                <option value="growth">Growth</option>
+                <option value="macro">Macro</option>
+                <option value="activist">Activists</option>
+                <option value="sovereign">Sovereign wealth</option>
+              </select>
+            </label>
+            <button id="hf-wh-run" class="primary">Scan watched funds</button>
+          </div>
+          <div id="hf-wh-out" class="tablewrap"><div class="empty">Scans the newest 13F of every watched fund — or one category — for a position in one symbol. "No" is a real answer, and several sovereigns (ADIA, QIA, KIA, GIC) have no 13F filer at all, so absence of a filing is not absence of a position. A cold scan of all ~65 books takes several minutes; a category is quick.</div></div>
+        </div>
+        </div><!-- /hftab-viewer -->
+
+        <!-- ---- Collective: the watched books merged into one consensus table ---- -->
+        <div id="hftab-collective" class="hftab">
+          <div class="panel">
+            <div class="panel-h">COLLECTIVE 13F BOOK <span id="hfc-note" class="panel-note"></span></div>
+            <div class="row wrap">
+              <label class="inline-label">Funds
+                <select id="hfc-set">
+                  <option value="quant" selected>Quant — Renaissance, Two Sigma, D.E. Shaw…</option>
+                  <option value="value">Value — Berkshire, Baupost, Appaloosa…</option>
+                  <option value="trend">Trend / TA — Winton, Man AHL, Aspect…</option>
+                  <option value="growth">Growth — Tiger Global, Coatue, Viking…</option>
+                  <option value="macro">Macro — Bridgewater, Soros, Druckenmiller…</option>
+                  <option value="activist">Activists — Icahn, Pershing, Elliott…</option>
+                  <option value="sovereign">Sovereign wealth — PIF, Norges, Temasek…</option>
+                  <option value="all">All watched funds (~65)</option>
+                </select>
+              </label>
+              <label class="inline-label">Held by ≥
+                <select id="hfc-min">
+                  <option value="1">1 fund</option>
+                  <option value="2" selected>2 funds</option>
+                  <option value="3">3 funds</option>
+                </select>
+              </label>
+              <label class="inline-label">Rows
+                <select id="hfc-limit">
+                  <option value="25" selected>25</option>
+                  <option value="50">50</option>
+                  <option value="100">100</option>
+                </select>
+              </label>
+              <button id="hfc-run" class="primary">Build collective book</button>
+            </div>
+            <div id="hfc-warn" class="hintline"></div>
+            <div id="hfc-out" class="tablewrap"><div class="empty">Merges the newest 13F of every fund in one category — ten quant shops, ten value shops, ten trend followers, and so on — into one table: one row per issuer, share classes collapsed on the CUSIP issuer code, ranked by how many funds hold it with conviction (at least 1% of their book). Two honest caveats: trend/CTA books are mostly futures, which never appear in a 13F, so that category shows only their equity sleeve; and near-index books (Norges Bank) inflate the raw holder count — read the conviction column. A cold cache reads one filing per fund: a category takes a minute, all ~65 several.</div></div>
+          </div>
+        </div>
+
+        <!-- ---- History: one filer's book through time, recorded as it is read ---- -->
+        <div id="hftab-history" class="hftab">
+          <div class="panel">
+            <div class="panel-h">BOOK THROUGH TIME <span id="hfh-note" class="panel-note"></span></div>
+            <div class="row wrap">
+              <input id="hfh-query" placeholder="Fund name — any 13F filer, e.g. Pershing Square" style="min-width:320px">
+              <label class="inline-label">Quarters
+                <select id="hfh-quarters">
+                  <option value="4">4</option>
+                  <option value="8" selected>8</option>
+                  <option value="12">12</option>
+                  <option value="20">20</option>
+                </select>
+              </label>
+              <button id="hfh-run" class="primary">Load history</button>
+            </div>
+            <div id="hfh-warn" class="hintline"></div>
+            <div id="hfh-out" class="tablewrap"><div class="empty">One row per past 13F, newest first: how big the book was, what it was worth, the top holding, and how many issuers entered or left versus the quarter before. Below it, the current top holdings traced back through every quarter as % of book. Each book is recorded into the terminal's append-only observation store the first time it is read from EDGAR, so a fund's history loads from local record afterwards. Big quant books (AQR, Citadel) mean big filings — 8 quarters cold can take a couple of minutes.</div></div>
+            <div id="hfh-matrix" class="tablewrap" style="margin-top:14px"></div>
           </div>
         </div>
       </section>

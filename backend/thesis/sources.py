@@ -63,9 +63,15 @@ PRICE_DISLOCATIONS = "price_dislocations"
 SECTOR_ROTATION = "sector_rotation"
 LINK_PROPAGATION = "link_propagation"
 PAIR_DISLOCATION = "pair_dislocation"
+FACTOR_INVESTING = "factor_investing"
 
 STOCK_UNIVERSE = "stocks"
 SECTOR_UNIVERSE = "sectors"
+FACTOR_UNIVERSE = "factors"
+
+#: Every generator tab, in display order. Endpoints validate against this so
+#: a new tab is one registry edit rather than one per route.
+UNIVERSES = (STOCK_UNIVERSE, SECTOR_UNIVERSE, FACTOR_UNIVERSE)
 
 _TRUE = {"1", "true", "yes", "on", "y", "t"}
 
@@ -145,6 +151,10 @@ class Source:
     skip_enrichments: Tuple[str, ...] = ()
     #: Which generator tab owns this source. Existing registrations are stocks.
     universe: str = STOCK_UNIVERSE
+    #: Whether this deterministic funnel is safe to run without a human
+    #: supplying subject-specific context. New sources opt out by default so
+    #: registering a costly command never silently adds background workload.
+    automatic: bool = False
 
     @property
     def family_namespace(self) -> str:
@@ -173,6 +183,7 @@ class Source:
             "universe": self.universe,
             "disclaimer": self.disclaimer,
             "skip_enrichments": list(self.skip_enrichments),
+            "automatic": self.automatic,
             "params": {k: v.describe() for k, v in self.params.items()},
         }
 
@@ -284,6 +295,7 @@ def _insider_detail(row: Mapping[str, Any]) -> List[str]:
 
 register(Source(
     name=INSIDER_CLUSTER,
+    automatic=True,
     label="Insider buying clusters",
     scope=(
         "Issuers where several officers or directors bought stock with their own "
@@ -336,6 +348,7 @@ def _sector_detail(row: Mapping[str, Any]) -> List[str]:
 
 register(Source(
     name=SECTOR_ROTATION,
+    automatic=True,
     label="Sector rotation and dislocations",
     scope=(
         "The 11 US GICS sectors represented by their liquid SPDR ETFs, ranked "
@@ -380,6 +393,7 @@ def _value_detail(row: Mapping[str, Any]) -> List[str]:
 
 register(Source(
     name=UNDERVALUED_LARGE_CAPS,
+    automatic=True,
     label="Undervalued large caps",
     scope=(
         "US-listed companies with $10B-$100B market values that Yahoo's saved "
@@ -406,6 +420,7 @@ register(Source(
 
 register(Source(
     name=UNDERVALUED_GROWTH,
+    automatic=True,
     label="Undervalued growth",
     scope=(
         "US-listed companies that Yahoo's saved screen places below 20x "
@@ -445,6 +460,7 @@ def _growth_detail(row: Mapping[str, Any]) -> List[str]:
 
 register(Source(
     name=HIGH_GROWTH,
+    automatic=True,
     label="High growth",
     scope=(
         "NYSE- and Nasdaq-listed companies with at least the selected year-over-year "
@@ -494,6 +510,7 @@ def _quality_detail(row: Mapping[str, Any]) -> List[str]:
 
 register(Source(
     name=QUALITY_COMPOUNDERS,
+    automatic=True,
     label="Quality compounders",
     scope=(
         "NYSE- and Nasdaq-listed companies clearing a return-on-equity floor and "
@@ -551,6 +568,7 @@ def _cash_detail(row: Mapping[str, Any]) -> List[str]:
 
 register(Source(
     name=CASH_GENERATIVE,
+    automatic=True,
     label="Cash generators (FCF yield)",
     scope=(
         "NYSE- and Nasdaq-listed companies inside the selected size band with "
@@ -612,6 +630,7 @@ def _margin_detail(row: Mapping[str, Any]) -> List[str]:
 
 register(Source(
     name=MARGIN_EXPANSION,
+    automatic=True,
     label="Margin expansion / operating leverage",
     scope=(
         "NYSE- and Nasdaq-listed companies whose one-year EBITDA growth cleared a "
@@ -668,6 +687,7 @@ def _stress_detail(row: Mapping[str, Any]) -> List[str]:
 
 register(Source(
     name=BALANCE_SHEET_STRESS,
+    automatic=True,
     label="Balance-sheet stress",
     scope=(
         "NYSE- and Nasdaq-listed companies inside the Altman Z distress zone that "
@@ -725,6 +745,7 @@ def _momentum_detail(row: Mapping[str, Any]) -> List[str]:
 
 register(Source(
     name=MOMENTUM_LEADERS,
+    automatic=True,
     label="Momentum leaders near highs",
     scope=(
         "Liquid NYSE- and Nasdaq-listed companies up by at least the selected "
@@ -783,6 +804,7 @@ def _income_detail(row: Mapping[str, Any]) -> List[str]:
 
 register(Source(
     name=DIVIDEND_GROWERS,
+    automatic=True,
     label="Dividend growth records",
     scope=(
         "NYSE- and Nasdaq-listed companies with an unbroken dividend-growth streak "
@@ -842,6 +864,7 @@ def _revision_detail(row: Mapping[str, Any]) -> List[str]:
 
 register(Source(
     name=ESTIMATE_REVISIONS,
+    automatic=True,
     label="Estimate revisions",
     scope=(
         "Liquid NYSE- and Nasdaq-listed companies whose next-fiscal-year EPS "
@@ -905,6 +928,7 @@ def _short_detail(row: Mapping[str, Any]) -> List[str]:
 
 register(Source(
     name=CROWDED_SHORTS,
+    automatic=True,
     label="Crowded shorts / squeeze risk",
     scope=(
         "Liquid US listings whose reported short interest is a large share of "
@@ -962,6 +986,7 @@ def _dislocation_detail(row: Mapping[str, Any]) -> List[str]:
 
 register(Source(
     name=PRICE_DISLOCATIONS,
+    automatic=True,
     label="One-month price dislocations",
     scope=(
         "Index constituents whose adjusted price fell by at least the selected "
@@ -1044,6 +1069,7 @@ def _propagation_detail(row: Mapping[str, Any]) -> List[str]:
 
 register(Source(
     name=LINK_PROPAGATION,
+    automatic=True,
     label="Propagation along disclosed links",
     scope=(
         "Companies whose own annual report puts a percentage on their dependence "
@@ -1177,6 +1203,7 @@ def _pair_detail(row: Mapping[str, Any]) -> List[str]:
 
 register(Source(
     name=PAIR_DISLOCATION,
+    automatic=True,
     label="Pair dislocations along disclosed links",
     scope=(
         "Pairs of companies joined by a disclosed relationship — one names the "
@@ -1293,6 +1320,7 @@ def _congress_detail(row: Mapping[str, Any]) -> List[str]:
 
 register(Source(
     name=CONGRESS_CLUSTER,
+    automatic=True,
     label="Congressional disclosure clusters",
     scope=(
         "Symbols where several different members of the US Senate disclosed "
@@ -1332,5 +1360,85 @@ register(Source(
         "reports": Param("int", 200, 1, 400,
                          "Maximum filings opened; each is one request."),
         "limit": Param("int", 40, 1, 100, "Maximum candidate cards to send to triage."),
+    },
+))
+
+
+def _stat(value: Any, spec: str = "{:+.2f}") -> str:
+    return spec.format(value) if isinstance(value, (int, float)) else "n/a"
+
+
+def _factor_detail(row: Mapping[str, Any]) -> List[str]:
+    """The residual the factors left behind, then the loadings that are the style."""
+    return [
+        "  residual: alpha {}/yr (t {}) · R² {} · {} daily obs · cap {}".format(
+            _percent(row.get("alpha_annual"), signed=True),
+            _stat(row.get("alpha_tstat"), "{:+.1f}"),
+            _stat(row.get("r_squared"), "{:.2f}"),
+            row.get("n_obs", "?"), _compact_money(row.get("market_cap"))),
+        "  style loadings: market β {} (t {}) · momentum β {} (t {}) · "
+        "low-vol β {} (t {})".format(
+            _stat(row.get("beta_mkt")), _stat(row.get("beta_mkt_tstat"), "{:+.1f}"),
+            _stat(row.get("beta_mom")), _stat(row.get("beta_mom_tstat"), "{:+.1f}"),
+            _stat(row.get("beta_lowvol")),
+            _stat(row.get("beta_lowvol_tstat"), "{:+.1f}")),
+    ]
+
+
+register(Source(
+    name=FACTOR_INVESTING,
+    automatic=True,
+    label="Factor investing (residual alpha)",
+    scope=(
+        "Constituents of a chosen US index whose daily returns over the "
+        "lookback, regressed on style factors built from that same universe — "
+        "an equal-weight market, a 12-1 momentum long-short and a "
+        "low-volatility long-short — leave an annualised residual alpha whose "
+        "t-statistic clears the gate: the part of each run the style factors "
+        "do not explain, in either direction. Direction-neutral."
+    ),
+    command="/thesis/factor_investing",
+    artifact_rule=(
+        "An alpha t-statistic is a claim about a residual, and every part of "
+        "it is estimated. Five ways this funnel is wrong. (1) It tests a whole "
+        "index at once: at a gate of |t| >= 2, roughly one name in twenty "
+        "clears by luck, so a 500-name universe hands you a couple of dozen "
+        "impostors before anything real — read each card's t-stat as one draw "
+        "among the number tested, which the result reports. (2) The factors "
+        "are proxies built from this same universe, not the factor structure "
+        "anyone trades; whatever they omit — industry, value, size, rates — "
+        "lands in alpha wearing alpha's clothes, and a low R² is as likely a "
+        "missing factor as a company story. (3) The alpha is realised, not "
+        "promised: selecting on it after the fact selects the window's winners "
+        "and losers, and stock-level alpha shows little persistence out of "
+        "sample, so 'it has been beating its factor profile' is a description, "
+        "not a mechanism. (4) Loadings from one short daily window are "
+        "unstable; a regime change mid-window splits the sample and the betas "
+        "describe neither half. (5) The residual's sign chooses no trade: "
+        "positive can be an improvement the factors cannot see or one crowded "
+        "name, negative an impairment or a forced seller. Name the mechanism "
+        "generating the residual, the catalyst that sustains or ends it, and "
+        "what would show it was factor exposure after all."
+    ),
+    detail=_factor_detail,
+    disclaimer=(
+        "Factor loadings and residual alpha are OLS estimates over roughly a "
+        "year of daily returns against internally built long-short proxies, "
+        "not investable factor portfolios. At the default gate a universe this "
+        "size clears several names by chance alone; the tested count on the "
+        "result is the denominator every t-statistic should be read against."
+    ),
+    universe=FACTOR_UNIVERSE,
+    params={
+        "index": Param("str", "sp500", None, None,
+                       "Universe: sp500, nasdaq100, dowjones, sp400, sp600 or "
+                       "russell1000."),
+        "lookback_days": Param("int", 420, 180, 1250,
+                               "Calendar days of daily history the factors and "
+                               "regressions are built on."),
+        "min_alpha_tstat": Param("float", 2.0, 0.5, 6.0,
+                                 "Alpha t-statistic magnitude required to emit "
+                                 "a row."),
+        "limit": Param("int", 20, 1, 40, "Maximum candidate cards to send to triage."),
     },
 ))

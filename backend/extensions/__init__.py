@@ -25,6 +25,7 @@ MODULES: List[str] = [
     "index",
     "news",
     "sentiment",
+    "sentiment_nlp",
     "calendar",
     "economy",
     "fed",

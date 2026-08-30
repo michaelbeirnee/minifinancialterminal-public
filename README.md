@@ -3,7 +3,7 @@
 **[michaelbeirnee.github.io/minifinancialterminal-public](https://michaelbeirnee.github.io/minifinancialterminal-public/)** — project site
 
 An **open-source financial research terminal** — an OpenBB-style data platform with
-**319 commands** across equities, ETFs, crypto, FX, derivatives, macro, fixed income
+**321 commands** across equities, ETFs, crypto, FX, derivatives, macro, fixed income
 and regulatory filings, plus a factor-model engine, a backtester and HTML tearsheets.
 
 Every data source is **free or public-domain**. There is no paid vendor anywhere in
@@ -32,7 +32,7 @@ mft.quantitative.performance(symbol="AAPL,MSFT,SPY")
 | **REST API** | `GET /api/v1/equity/price/historical?symbol=AAPL` — one route per command, documented at `/docs` |
 | **Python** | `from backend.core.interface import mft` then `mft.equity.price.historical(...)` |
 | **CLI** | `python -m cli.terminal` — menu navigation, tab completion, CSV export |
-| **Web UI** | `http://localhost:8000` → **RESEARCH WORKBENCH** keeps top-down and bottom-up evidence separate, makes the exposure bridge explicit, and freezes the joined packet into a tracked thesis; **DATA** browses every command; **PORTFOLIO** tracks what you own; **SAVED** holds watchlists, alerts, saved commands and history; any stock page has **FINANCIALS**, **EXPOSURE** and **COMPARE** tabs; **MODELING** builds savable DCFs; **CALENDAR** maps dated events; **FLAGGED** diffs a company's newest filing against its previous one and screens the whole market for accrual changes; **VOLATILITY** reads the fear gauges and sets a name's realised vol against what its options imply; **ASSISTANT** answers questions and runs commands for you; the ticker tape, the Markets board and a **QUOTE MONITOR** workspace box stream live prices; **PLAYGROUND** is a persistent Python kernel in the browser — `mft` preloaded, `live_ticks()` for the real-time tape, sklearn/statsmodels ready — for quick quant research, ML and NLP; **PAPER TRADING** runs one strategy interface against history or the live stream through the same risk gate, paper OMS and kill switch, and a **TICK RECORDER** writes the live tape to Parquet so history accumulates from the day it is switched on |
+| **Web UI** | `http://localhost:8000` → **RESEARCH WORKBENCH** keeps top-down and bottom-up evidence separate, makes the exposure bridge explicit, and freezes the joined packet into a tracked thesis; **DATA** browses every command; **PORTFOLIO** tracks what you own; **SAVED** holds watchlists, alerts, saved commands and history; any stock page has **FINANCIALS**, **EXPOSURE** and **COMPARE** tabs; **MODELING** builds savable DCFs; **CALENDAR** maps dated events; **FLAGGED** diffs a company's newest filing against its previous one and screens the whole market for accrual changes; **HEDGE FUND VIEWER** resolves any 13F filer by name and reads its newest reported US equity book, and scans which watched sovereign funds and activists hold a given stock; **VOLATILITY** reads the fear gauges and sets a name's realised vol against what its options imply; **ASSISTANT** answers questions and runs commands for you; the ticker tape, the Markets board and a **QUOTE MONITOR** workspace box stream live prices; **PLAYGROUND** is a persistent Python kernel in the browser — `mft` preloaded, `live_ticks()` for the real-time tape, sklearn/statsmodels ready — for quick quant research, ML and NLP; **PAPER TRADING** runs one strategy interface against history or the live stream through the same risk gate, paper OMS and kill switch, and a **TICK RECORDER** writes the live tape to Parquet so history accumulates from the day it is switched on |
 
 All four read the same registry, so a command added under `backend/extensions/`
 appears in every one of them with no extra wiring.
@@ -172,9 +172,9 @@ Three properties of this app decide the shape of any deployment:
 - **It is stateful.** SQLite plus a market-data cache that reaches hundreds of
   megabytes. A host with an ephemeral filesystem loses your accounts on every
   restart, so a real volume is not optional.
-- **It must stay up.** The grading sweep in `backend/thesis/scheduler.py` runs in
-  process on a 12-hour clock. Scale-to-zero stops that clock, and the calibration
-  loop quietly stops filling.
+- **It must stay up.** Signal grading and eligible idea funnels run on in-process
+  clocks. Scale-to-zero stops both, so candidate collection and the calibration
+  loop quietly stop filling.
 - **It is not small.** Importing the app costs ~240 MB before a single request;
   backtests and factor models go well beyond. 512 MB tiers get OOM-killed.
 
@@ -394,6 +394,16 @@ inherits all of it. `GET /api/theses/triage/sources` is the menu; the params it
 advertises are exactly the query keys `POST /triage` will honour for that source,
 and anything belonging to another source is ignored rather than passed on.
 
+**The deterministic funnels run themselves.** A source opts into the background
+clock only when its defaults define a complete research universe. Twenty do;
+shared-end-market read-through does not, because a hub symbol is the research
+question rather than a safe default. The sweep runs sources sequentially, keeps
+going after an empty or failed provider, and writes one durable per-source summary
+to `signal_runs`. It never calls model triage, promotes a candidate or creates a
+thesis. By default it runs every 24 hours (`MFT_IDEA_SWEEP_INTERVAL_HOURS=0`
+switches it off), while the Stocks thesis page shows the last sweep and can run
+the eligible set on demand.
+
 **Families, not checkboxes.** IAC files Form 4s at MGM ticking only
 `isTenPercentOwner`, which reads as a passive whale — but IAC's chief executive
 sits on MGM's board and files his own Form 4s there as a Director. So IAC buys
@@ -437,6 +447,8 @@ GET    /api/theses?reviewed=false               the review queue: drafts nobody 
 POST   /api/theses/{id}/evidence                run a command now, freeze its rows
 POST   /api/theses/{id}/checks                  add a falsifier — run before it is stored
 POST   /api/theses/{id}/evaluate                re-run every check, derive status
+GET    /api/theses/automation/status             eligible funnels + last automatic sweep
+POST   /api/theses/automation/run                run eligible funnels now · no model
 GET    /api/theses/triage/sources                the funnel menu and each one's params
 POST   /api/theses/triage?source=…               rank candidates  ·  needs a key
 POST   /api/theses/deepdive?create_draft=true   verify one, draft it into the spine
@@ -615,8 +627,9 @@ GET             /api/system/database       tables, columns, row counts
 ```
 
 Alerts are evaluated **on demand**, so a "triggered" result reflects the moment
-you asked. The one thing that does run on a clock is signal grading, and only
-because a base rate nobody computes is a base rate nobody has.
+you asked. Two research-maintenance jobs run on clocks: deterministic idea
+funnels collect candidates daily, and signal grading stamps their outcomes once
+the relevant horizon has elapsed. Neither clock calls a model.
 
 ---
 
@@ -751,6 +764,7 @@ Environment variables, prefixed `MFT_` (see `backend/config.py`):
 | `MFT_ASSISTANT_EFFORT` | `medium` | `low`…`max` — how hard it thinks per reply. |
 | `MFT_ASSISTANT_MAX_TOOL_ROUNDS` | `6` | Command calls allowed before it must answer. |
 | `MFT_GRADING_INTERVAL_HOURS` | `12` | Hours between signal-grading sweeps. `0` disables the clock. |
+| `MFT_IDEA_SWEEP_INTERVAL_HOURS` | `24` | Hours between deterministic eligible-funnel sweeps. `0` disables the clock; model triage is never automatic. |
 | `MFT_PLAYGROUND_ENABLED` | unset | The Python playground. Unset follows `MFT_DEBUG` (on locally, off deployed). It executes code as the server user — enable on a public host only deliberately. |
 | `MFT_PLAYGROUND_TIMEOUT_SECONDS` | `120` | Wall-clock ceiling per playground run; exceeding it kills the kernel. |
 | `MFT_RECORD_SYMBOLS` | unset | Comma-separated tickers the tick recorder starts writing at boot. Empty = recorder idles until started from the API/UI. |

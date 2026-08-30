@@ -256,6 +256,49 @@ def test_infotable_parser_offline():
     assert parse_information_table(b"<edgarSubmission><x/></edgarSubmission>") == []
 
 
+def test_fund_lookup_resolves_and_ranks(monkeypatch):
+    """/thesis/fund_lookup: free-text filer -> latest book, largest first."""
+    from backend.core.registry import execute
+    from backend.thesis import holders
+
+    monkeypatch.setattr(
+        holders, "resolve_filer",
+        lambda q: {"cik": "1067983", "name": "RENAISSANCE TECHNOLOGIES LLC"})
+    monkeypatch.setattr(
+        holders, "latest_13f",
+        lambda cik: {
+            "cik": cik, "filed": "2026-05-14", "period": "2026-03-31",
+            "positions": [
+                {"issuer": "SMALL CO", "class": "COM", "cusip": "111111111",
+                 "value_usd": 1_000_000.0, "shares": 100.0, "put_call": None},
+                {"issuer": "BIG CO", "class": "COM", "cusip": "222222222",
+                 "value_usd": 9_000_000.0, "shares": 900.0, "put_call": None},
+            ],
+        })
+
+    result = execute("/thesis/fund_lookup", query="Renaissance Technologies", limit=1)
+    rows = result.to_records()
+    assert len(rows) == 1
+    assert rows[0]["issuer"] == "BIG CO"
+    assert rows[0]["pct_of_book"] == 90.0
+    assert result.extra["filer"] == "RENAISSANCE TECHNOLOGIES LLC"
+    assert result.extra["reported_positions"] == 2
+    assert result.extra["reported_value_usd"] == 10_000_000.0
+
+
+def test_fund_lookup_rejects_unresolvable(monkeypatch):
+    from backend.core.errors import EmptyDataError
+    from backend.core.registry import execute
+    from backend.thesis import holders
+
+    with pytest.raises(ValueError):
+        execute("/thesis/fund_lookup", query="ab")
+
+    monkeypatch.setattr(holders, "resolve_filer", lambda q: None)
+    with pytest.raises(EmptyDataError):
+        execute("/thesis/fund_lookup", query="No Such Fund Anywhere")
+
+
 def test_13f_name_match():
     from backend.thesis.holders import name_match
 
@@ -266,6 +309,236 @@ def test_13f_name_match():
     assert not name_match("MGM Resorts International", "MGM Growth Properties")
     # Boilerplate-only names never match anything.
     assert not name_match("Inc", "CORP")
+
+
+def test_collective_aggregation_offline():
+    """aggregate_books: classes merge on the CUSIP issuer code, options are
+    excluded, and conviction (>=1% of a fund's book) is counted per fund."""
+    from backend.thesis.holders import aggregate_books
+
+    books = [
+        {"fund": "Fund A", "kind": "activist", "period": "2026-03-31",
+         "filed": "2026-05-14", "positions": [
+             {"issuer": "ALPHABET INC", "class": "CL A", "cusip": "02079K305",
+              "value_usd": 60_000.0, "shares": 1.0, "put_call": None},
+             {"issuer": "ALPHABET INC", "class": "CL C", "cusip": "02079K107",
+              "value_usd": 20_000.0, "shares": 1.0, "put_call": None},
+             {"issuer": "TINY CO", "class": "COM", "cusip": "111111109",
+              "value_usd": 800.0, "shares": 1.0, "put_call": None},
+             {"issuer": "UBER TECHNOLOGIES INC", "class": "COM", "cusip": "90353T100",
+              "value_usd": 19_500.0, "shares": 1.0, "put_call": "Put"},
+         ]},
+        {"fund": "Fund B", "kind": "sovereign", "period": "2026-03-31",
+         "filed": "2026-05-10", "positions": [
+             {"issuer": "ALPHABET INC CL A", "class": "CL A", "cusip": "02079K305",
+              "value_usd": 50_000.0, "shares": 2.0, "put_call": None},
+             {"issuer": "TINY CO", "class": "COM", "cusip": "111111109",
+              "value_usd": 50_000.0, "shares": 5.0, "put_call": None},
+         ]},
+    ]
+    agg = aggregate_books(books, min_funds=2)
+
+    assert agg["issuers_total"] == 2
+    assert agg["option_rows_excluded"] == 1  # the Uber put is not a long
+    # Fund A's long book is 80,800 — the put's value never enters the total.
+    assert agg["funds"][0]["long_value_usd"] == pytest.approx(80_800.0)
+
+    alphabet, tiny = agg["rows"]
+    # Both Alphabet classes collapse into one issuer row (CUSIP root 02079K).
+    assert alphabet["cusip6"] == "02079K"
+    assert alphabet["funds_holding"] == 2
+    assert alphabet["conviction_holders"] == 2
+    assert alphabet["combined_value_usd"] == pytest.approx(130_000.0)
+    assert alphabet["combined_shares"] == pytest.approx(4.0)
+    assert alphabet["top_holder"] == "Fund A"
+    assert alphabet["top_pct_of_fund"] == pytest.approx(99.01)
+    # Tiny is under 1% of A's book but 50% of B's: one conviction holder,
+    # which is why it sorts below Alphabet despite the same holder count.
+    assert tiny["conviction_holders"] == 1
+    assert tiny["held_by"].startswith("Fund B (50.0%)")
+
+    # min_funds filters on the raw holder count.
+    assert aggregate_books(books, min_funds=3)["rows"] == []
+
+
+def test_fund_collective_command(monkeypatch):
+    """/thesis/fund_collective: watched books merge; a fund with no filer is
+    reported as skipped instead of failing the batch."""
+    from backend.core.registry import execute
+    from backend.thesis import holders
+
+    ciks = {"Pershing Square Capital": "1336528", "Third Point LLC": "1040273"}
+    monkeypatch.setattr(
+        holders, "resolve_filer",
+        lambda q: {"cik": ciks[q], "name": q.upper()} if q in ciks else None)
+    filings = {
+        "1336528": {"cik": "1336528", "filed": "2026-05-14", "period": "2026-03-31",
+                    "positions": [
+                        {"issuer": "SHARED CO", "class": "COM", "cusip": "333333100",
+                         "value_usd": 9_000_000.0, "shares": 100.0, "put_call": None},
+                        {"issuer": "ONLY PERSHING CO", "class": "COM", "cusip": "444444100",
+                         "value_usd": 1_000_000.0, "shares": 10.0, "put_call": None},
+                    ]},
+        "1040273": {"cik": "1040273", "filed": "2026-05-01", "period": "2026-03-31",
+                    "positions": [
+                        {"issuer": "SHARED CO COM", "class": "COM", "cusip": "333333100",
+                         "value_usd": 1_000_000.0, "shares": 10.0, "put_call": None},
+                    ]},
+    }
+    monkeypatch.setattr(holders, "latest_13f", lambda cik: filings[cik])
+
+    result = execute("/thesis/fund_collective",
+                     funds="pershing,thirdpoint,pif", min_funds=2)
+    rows = result.to_records()
+    assert len(rows) == 1
+    assert rows[0]["issuer"] == "SHARED CO"
+    assert rows[0]["funds_holding"] == 2
+    assert rows[0]["conviction_holders"] == 2  # 90% of one book, 100% of the other
+    assert result.extra["issuers_total"] == 2  # ONLY PERSHING CO fell to min_funds
+    assert result.extra["combined_book_value_usd"] == 11_000_000.0
+    assert result.extra["periods"] == ["2026-03-31"]
+    assert [f["fund"] for f in result.extra["funds"]] == ["Pershing Square", "Third Point"]
+    # PIF has no 13F filer: reported, not fatal.
+    assert result.extra["skipped"] == [
+        {"fund": "PIF (Saudi Arabia)", "note": "no 13F filer found under this name"}]
+
+
+def test_watchlist_categories():
+    """The watchlist splits into fixed categories of vetted 13F filers."""
+    from backend.thesis.holders import KINDS, WATCHLIST, slugs_for
+
+    by_kind = {k: slugs_for(k) for k in KINDS}
+    assert {k: len(v) for k, v in by_kind.items()} == {
+        "quant": 10, "value": 10, "trend": 10, "growth": 10, "macro": 10,
+        "activist": 10, "sovereign": 5}
+    # Every fund sits in exactly one category and carries the full metadata.
+    assert sorted(s for v in by_kind.values() for s in v) == sorted(WATCHLIST)
+    assert all({"query", "label", "kind"} <= set(m) for m in WATCHLIST.values())
+
+    with pytest.raises(ValueError):
+        slugs_for("momentum")
+
+
+def test_fund_collective_kind_filter(monkeypatch):
+    """kind=quant scans exactly the quant slugs; funds= overrides kind."""
+    from backend.core.registry import execute
+    from backend.thesis import holders
+
+    seen = {}
+
+    def fake_collective(funds=None):
+        seen["funds"] = funds
+        return ([{"slug": "renaissance", "fund": "Renaissance Technologies",
+                  "kind": "quant", "filer": "RENAISSANCE TECHNOLOGIES LLC",
+                  "period": "2026-06-30", "filed": "2026-08-14", "positions": [
+                      {"issuer": "BIG CO", "class": "COM", "cusip": "222222100",
+                       "value_usd": 5_000_000.0, "shares": 10.0, "put_call": None}]}],
+                [])
+
+    monkeypatch.setattr(holders, "collective_books", fake_collective)
+
+    result = execute("/thesis/fund_collective", kind="quant", min_funds=1)
+    assert seen["funds"] == holders.slugs_for("quant")
+    assert result.to_records()[0]["issuer"] == "BIG CO"
+
+    execute("/thesis/fund_collective", kind="quant", funds="pershing", min_funds=1)
+    assert seen["funds"] == ["pershing"]  # explicit slugs beat the category
+
+    with pytest.raises(ValueError):
+        execute("/thesis/fund_collective", kind="momentum")
+
+
+def _hist_book(period, positions):
+    return {"cik": "990100", "filed": period, "period": period,
+            "positions": positions}
+
+
+def test_fund_history_table_offline():
+    """history_table: entries/exits on issuer codes, classes merge, matrix
+    follows the newest quarter's top issuers back through time."""
+    from backend.thesis.holders import history_table
+
+    pos = lambda cusip, v, pc=None: {"issuer": "CO " + cusip[:6], "class": "COM",  # noqa: E731
+                                     "cusip": cusip, "value_usd": v, "shares": 1.0,
+                                     "put_call": pc}
+    books = [
+        _hist_book("2025-12-31", [pos("111111109", 60.0), pos("222222109", 40.0)]),
+        # B closed, C opened; a put on B is not a position coming back.
+        _hist_book("2026-03-31", [pos("111111109", 50.0), pos("333333109", 50.0),
+                                  pos("222222109", 25.0, "Put")]),
+        # C closed, D opened; A now held in two share classes.
+        _hist_book("2026-06-30", [pos("111111109", 60.0), pos("111111207", 30.0),
+                                  pos("444444109", 10.0)]),
+    ]
+    table = history_table(books, top=2)
+
+    newest, mid, oldest = table["quarters"]  # newest first
+    assert newest["period"] == "2026-06-30"
+    assert newest["issuers"] == 2  # both A classes are one issuer
+    assert newest["top_holding"] == "CO 111111"
+    assert newest["top_pct_of_book"] == pytest.approx(90.0)
+    assert (newest["new_positions"], newest["closed_positions"]) == (1, 1)
+    assert (mid["new_positions"], mid["closed_positions"]) == (1, 1)
+    assert mid["reported_positions"] == 3 and mid["issuers"] == 2  # put excluded
+    assert oldest["new_positions"] is None  # nothing earlier to compare against
+
+    a_row, d_row = table["matrix"]
+    assert a_row["issuer"] == "CO 111111"
+    assert [s["pct_of_book"] for s in a_row["series"]] == [60.0, 50.0, 90.0]
+    assert [s["pct_of_book"] for s in d_row["series"]] == [None, None, 10.0]
+    assert table["periods"] == ["2025-12-31", "2026-03-31", "2026-06-30"]
+
+
+def test_13f_history_records_then_serves_locally(monkeypatch):
+    """history_13f: the first read fetches from EDGAR and records each book;
+    the second read never asks EDGAR again."""
+    from backend.thesis import holders
+
+    monkeypatch.setattr(holders, "filings_13f", lambda cik: [
+        {"filed": "2026-08-14", "accession": "acc-2", "period": "2026-06-30"},
+        {"filed": "2026-05-14", "accession": "acc-1", "period": "2026-03-31"},
+    ])
+    calls = []
+
+    def fake_positions(cik, accession):
+        calls.append(accession)
+        return [{"issuer": "ONLY CO", "class": "COM", "cusip": "555555109",
+                 "value_usd": 100.0, "shares": 1.0, "put_call": None}]
+
+    monkeypatch.setattr(holders, "thirteenf_positions", fake_positions)
+
+    books, newly, avail = holders.history_13f("990321", "TEST FILER LLC", quarters=8)
+    assert [b["period"] for b in books] == ["2026-03-31", "2026-06-30"]  # oldest first
+    assert (newly, avail, len(calls)) == (2, 2, 2)
+
+    books2, newly2, _ = holders.history_13f("990321", "TEST FILER LLC", quarters=8)
+    assert newly2 == 0 and len(calls) == 2  # served from record, EDGAR untouched
+    assert books2[0]["positions"] == books[0]["positions"]
+    assert holders.recorded_13f("990321", "2026-06-30")["filer"] == "TEST FILER LLC"
+
+
+def test_fund_history_command(monkeypatch):
+    from backend.core.registry import execute
+    from backend.thesis import holders
+
+    monkeypatch.setattr(holders, "resolve_filer",
+                        lambda q: {"cik": "990400", "name": "HISTORIC FUND LP"})
+    monkeypatch.setattr(holders, "history_13f", lambda cik, filer, quarters=8: ([
+        _hist_book("2026-03-31", [{"issuer": "A CO", "class": "COM", "cusip": "111111109",
+                                   "value_usd": 100.0, "shares": 1.0, "put_call": None}]),
+        _hist_book("2026-06-30", [{"issuer": "A CO", "class": "COM", "cusip": "111111109",
+                                   "value_usd": 100.0, "shares": 1.0, "put_call": None}]),
+    ], 1, 30))
+
+    result = execute("/thesis/fund_history", query="Historic Fund", quarters=2)
+    rows = result.to_records()
+    assert [r["period"] for r in rows] == ["2026-06-30", "2026-03-31"]  # newest first
+    assert result.extra["quarters_available"] == 30
+    assert result.extra["newly_recorded"] == 1
+    assert result.extra["top_positions"][0]["issuer"] == "A CO"
+
+    with pytest.raises(ValueError):
+        execute("/thesis/fund_history", query="ab")
 
 
 class _FakeBlock:

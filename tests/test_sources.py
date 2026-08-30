@@ -144,19 +144,24 @@ def test_catalogue_describes_every_source():
     assert [entry["name"] for entry in catalogue] == sources.names()
     for entry in catalogue:
         assert set(entry) >= {"name", "label", "scope", "command",
-                              "namespace", "universe", "params"}
+                              "namespace", "universe", "automatic", "params"}
 
 
 def test_catalogue_can_split_stock_and_sector_generators():
     stock_names = set(sources.names(sources.STOCK_UNIVERSE))
     sector_names = set(sources.names(sources.SECTOR_UNIVERSE))
+    factor_names = set(sources.names(sources.FACTOR_UNIVERSE))
 
     assert stock_names
     assert sector_names == {sources.SECTOR_ROTATION}
+    assert factor_names == {sources.FACTOR_INVESTING}
     assert stock_names.isdisjoint(sector_names)
-    assert stock_names | sector_names == set(sources.names())
+    assert stock_names.isdisjoint(factor_names)
+    assert stock_names | sector_names | factor_names == set(sources.names())
     assert sources.default_for(sources.STOCK_UNIVERSE) == sources.DEFAULT
     assert sources.default_for(sources.SECTOR_UNIVERSE) == sources.SECTOR_ROTATION
+    # DEFAULT is a stock source, so the factor tab falls back to its only member.
+    assert sources.default_for(sources.FACTOR_UNIVERSE) == sources.FACTOR_INVESTING
 
 
 # --------------------------------------------------------------------------- #
@@ -315,6 +320,16 @@ def test_source_menu_filters_each_generator_tab(auth_client):
     ]
     assert all(entry["universe"] == sources.SECTOR_UNIVERSE
                for entry in sectors["sources"])
+
+    factors = auth_client.get(
+        "/api/theses/triage/sources?universe=factors"
+    ).json()
+    assert factors["default"] == sources.FACTOR_INVESTING
+    assert [entry["name"] for entry in factors["sources"]] == [
+        sources.FACTOR_INVESTING
+    ]
+    assert all(entry["universe"] == sources.FACTOR_UNIVERSE
+               for entry in factors["sources"])
 
     invalid = auth_client.get("/api/theses/triage/sources?universe=commodities")
     assert invalid.status_code == 422

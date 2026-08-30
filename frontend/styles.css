@@ -42,6 +42,10 @@ a{color:var(--blue);text-decoration:none} a:hover{filter:brightness(1.2)}
 #fg-tabs{margin:4px 0 6px}
 .fgtab{display:none}
 .fgtab.active{display:block}
+/* Hedge Fund Viewer: one fund's book vs the collective consensus table. */
+#hf-tabs{margin:4px 0 6px}
+.hftab{display:none}
+.hftab.active{display:block}
 
 /* Flagged: one card per flag. The change reads first, then the two states it
    changed between, then the filing it was read from — provenance is a column,
@@ -713,6 +717,13 @@ input[type=date]::-webkit-calendar-picker-indicator:hover{opacity:1}
 /* thesis view */
 #view-thesis td.num,#view-thesis th.num{text-align:right;font-variant-numeric:tabular-nums}
 #view-thesis tr.clickrow:hover td{background:rgba(255,255,255,.03)}
+#th-auto-summary tr[data-auto-run]{cursor:pointer}
+.th-auto-view{color:var(--amber);font-size:10px;margin-left:5px;white-space:nowrap}
+.th-auto-candidates{margin-top:12px;padding:13px 15px;border:1px solid var(--line);border-radius:8px;background:var(--deep)}
+.th-auto-candidate-head{display:flex;align-items:center;justify-content:space-between;gap:16px}
+.th-auto-candidate-head strong{font-size:13px}.th-auto-candidate-head .panel-note{margin-left:8px}
+.th-auto-candidates .hintline{display:block;margin-top:6px}
+.th-auto-symbols{margin:12px 0 2px}
 #th-triage-run:disabled,#hg-narrate:disabled{background:var(--panel);color:var(--muted);border:1px solid var(--line);cursor:not-allowed}
 #hg-narrative .hg-flag{color:var(--neg);border-left:2px solid var(--neg);padding-left:8px;margin:6px 0}
 
@@ -1345,3 +1356,16 @@ dialog.sim-dialog{width:min(1180px,calc(100vw - 32px))}
 .tr-state-filled{color:var(--green)}
 .tr-state-rejected,.tr-state-cancelled{color:var(--red)}
 .tr-state-acknowledged,.tr-state-submitted{color:var(--soft)}
+
+/* Factor residual profile: centered loading bars. Direction from the middle
+   axis carries the sign, width the magnitude (capped at |beta|=2), and the
+   swatch carries the factor's identity — the same hue as its chart line. An
+   insignificant loading (|t| < 2) dims rather than disappears. */
+.thf-bar{display:grid;grid-template-columns:170px 1fr 150px;align-items:center;gap:12px;margin:8px 0}
+.thf-bar .lbl{font-size:12px;color:var(--soft)}
+.thf-bar .lbl .swatch{display:inline-block;width:9px;height:9px;border-radius:2px;margin-right:8px;vertical-align:-1px}
+.thf-bar .track{position:relative;height:14px;background:var(--deep);border:1px solid var(--line);border-radius:4px}
+.thf-bar .track .mid{position:absolute;left:50%;top:0;bottom:0;width:1px;background:var(--line)}
+.thf-bar .track .fill{position:absolute;top:2px;bottom:2px;border-radius:3px}
+.thf-bar .val{font-size:12px;color:var(--muted);text-align:right;white-space:nowrap}
+.thf-bar.insig .track .fill{opacity:.35}

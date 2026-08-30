@@ -58,7 +58,9 @@ def test_every_command_documents_itself():
 def test_declared_providers_are_real():
     from backend.providers import PROVIDERS
 
-    known = set(PROVIDERS) | {"google", "mft"}
+    # google and mft are internal pseudo-providers; anthropic is the model key
+    # the NLP sentiment commands bill against rather than a data source.
+    known = set(PROVIDERS) | {"google", "mft", "anthropic"}
     for spec in REGISTRY.values():
         assert set(spec.providers) <= known, (spec.path, spec.providers)
 

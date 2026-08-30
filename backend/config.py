@@ -153,6 +153,15 @@ class Settings(BaseSettings):
     # Rows a single run_command tool result may put in front of the model.
     assistant_max_tool_rows: int = 40
 
+    # --- NLP sentiment (shares the Assistant's Anthropic key) ---------------
+    # Claude-read headline sentiment is strictly press-to-run: no background
+    # sweep, nothing on tab open — every run is one explicit button press and
+    # one API call, because each one spends tokens. Unset model = follow
+    # assistant_model.
+    sentiment_nlp_model: Optional[str] = None
+    # Headlines a single press may send — the input-token ceiling per run.
+    sentiment_nlp_max_headlines: int = 25
+
     # --- Signal calibration ------------------------------------------------
     # The graded signal log is what turns the thesis engine's gate weights from
     # guesses into measurements, and it only fills if grading actually runs.
@@ -162,6 +171,11 @@ class Settings(BaseSettings):
     # Events examined per sweep. Grading is incremental, so a modest batch
     # catches up over several passes instead of one long stall at boot.
     grading_batch_size: int = 500
+
+    # --- Automatic idea funnels ------------------------------------------
+    # Registered deterministic sources explicitly opt into this clock. Zero
+    # switches it off; model triage and thesis creation are never automatic.
+    idea_sweep_interval_hours: float = 24.0
 
 
 @lru_cache
