@@ -419,6 +419,21 @@ def test_watchlist_categories():
         slugs_for("momentum")
 
 
+def test_watched_funds_command_serves_the_roster():
+    """The fund picker's data source: every slug, grouped and ordered by kind."""
+    from backend.extensions.thesis_signals import watched_funds
+    from backend.thesis.holders import KINDS, WATCHLIST
+
+    result = watched_funds()
+    assert {r["slug"] for r in result.data} == set(WATCHLIST)
+    assert result.extra["kinds"] == list(KINDS)
+    # Categories arrive contiguously in display order, funds A→Z inside each.
+    kinds_seen = [r["kind"] for r in result.data]
+    assert kinds_seen == sorted(kinds_seen, key=list(KINDS).index)
+    quant = [r["fund"] for r in result.data if r["kind"] == "quant"]
+    assert quant == sorted(quant, key=str.casefold)
+
+
 def test_fund_collective_kind_filter(monkeypatch):
     """kind=quant scans exactly the quant slugs; funds= overrides kind."""
     from backend.core.registry import execute
@@ -539,6 +554,118 @@ def test_fund_history_command(monkeypatch):
 
     with pytest.raises(ValueError):
         execute("/thesis/fund_history", query="ab")
+
+
+def test_diff_books_reads_trades_not_repricing():
+    """diff_books: share counts drive the action; repricing emits nothing."""
+    from backend.thesis.holders import diff_books
+
+    pos = lambda cusip, v, sh, pc=None: {"issuer": "CO " + cusip[:6],  # noqa: E731
+                                         "class": "COM", "cusip": cusip,
+                                         "value_usd": v, "shares": sh,
+                                         "put_call": pc}
+    prev = _hist_book("2026-03-31", [
+        pos("111111109", 100.0, 10.0),   # will be trimmed
+        pos("222222109", 50.0, 5.0),     # will be exited
+        pos("333333109", 30.0, 3.0),     # shares unchanged, value doubles
+        pos("555555109", 20.0, 2.0, "Put"),  # options never diff
+    ])
+    curr = _hist_book("2026-06-30", [
+        pos("111111109", 40.0, 4.0),
+        pos("333333109", 60.0, 3.0),
+        # entered across two share classes: one issuer, summed
+        pos("444444109", 70.0, 7.0), pos("444444207", 10.0, 1.0),
+    ])
+
+    moves = {m["cusip6"]: m for m in diff_books(prev, curr)}
+    assert set(moves) == {"111111", "222222", "444444"}  # 333333 only repriced
+    assert moves["444444"]["action"] == "entered"
+    assert moves["444444"]["shares_after"] == 8.0  # both classes, one issuer
+    assert moves["444444"]["value_after_usd"] == 80.0
+    assert moves["222222"]["action"] == "exited"
+    assert moves["222222"]["shares_after"] is None
+    assert moves["111111"]["action"] == "trimmed"
+    assert moves["111111"]["pct_of_book_before"] == pytest.approx(55.56, abs=0.01)
+    assert moves["111111"]["pct_of_book_after"] == pytest.approx(22.22, abs=0.01)
+    # Biggest move first: the $80 entry outranks the $60 trim and $50 exit.
+    assert diff_books(prev, curr)[0]["cusip6"] == "444444"
+
+
+def test_fund_changes_command(monkeypatch):
+    from backend.core.registry import execute
+    from backend.thesis import holders
+
+    monkeypatch.setattr(holders, "resolve_filer",
+                        lambda q: {"cik": "990500", "name": "TRADING FUND LP"})
+    seen = {}
+
+    def fake_history(cik, filer, quarters=8):
+        seen["quarters"] = quarters
+        mk = lambda v, sh: [{"issuer": "A CO", "class": "COM",  # noqa: E731
+                             "cusip": "111111109", "value_usd": v, "shares": sh,
+                             "put_call": None}]
+        return ([_hist_book("2025-12-31", mk(100.0, 10.0)),
+                 _hist_book("2026-03-31", mk(150.0, 15.0)),
+                 _hist_book("2026-06-30", mk(60.0, 6.0))], 0, 12)
+
+    monkeypatch.setattr(holders, "history_13f", fake_history)
+
+    result = execute("/thesis/fund_changes", fund="pershing", quarters=2)
+    rows = result.to_records()
+    # One extra book is read so `quarters` means transitions, newest first.
+    assert seen["quarters"] == 3
+    assert [(r["period_to"], r["action"]) for r in rows] == [
+        ("2026-06-30", "trimmed"), ("2026-03-31", "added")]
+    assert result.extra["fund"] == "Pershing Square"
+    assert [t["period_to"] for t in result.extra["transitions"]] == [
+        "2026-06-30", "2026-03-31"]
+
+    with pytest.raises(ValueError):
+        execute("/thesis/fund_changes", fund="not-a-slug")
+    with pytest.raises(ValueError):
+        execute("/thesis/fund_changes", query="ab")
+
+
+def test_fund_sweep_records_only_what_is_new(monkeypatch):
+    """sweep_watched: first pass records, second finds everything current."""
+    from backend.core.registry import execute
+    from backend.thesis import fund_watch, holders
+
+    monkeypatch.setattr(holders, "WATCHLIST", {
+        "alpha": {"query": "Alpha Fund", "label": "Alpha", "kind": "quant"},
+        "ghost": {"query": "Ghost Fund", "label": "Ghost", "kind": "macro"},
+    })
+    monkeypatch.setattr(holders, "resolve_filer",
+                        lambda q: ({"cik": "990600", "name": "ALPHA FUND LP"}
+                                   if "Alpha" in q else None))
+    monkeypatch.setattr(holders, "filings_13f", lambda cik: [
+        {"filed": "2026-08-14", "accession": "acc-9", "period": "2026-06-30"}])
+    fetched = []
+
+    def fake_positions(cik, accession):
+        fetched.append(accession)
+        return [{"issuer": "ONLY CO", "class": "COM", "cusip": "666666109",
+                 "value_usd": 10.0, "shares": 1.0, "put_call": None}]
+
+    monkeypatch.setattr(holders, "thirteenf_positions", fake_positions)
+
+    first = fund_watch.sweep_watched("test")
+    by_slug = {r["slug"]: r for r in first["rows"]}
+    assert first["status"] == "completed" and first["recorded"] == 1
+    assert by_slug["alpha"]["status"] == "recorded"
+    assert by_slug["ghost"]["status"] == "unresolved"
+    assert holders.recorded_13f("990600", "2026-06-30") is not None
+
+    second = fund_watch.sweep_watched("test")
+    assert second["recorded"] == 0
+    assert {r["slug"]: r["status"] for r in second["rows"]}["alpha"] == "current"
+    assert fetched == ["acc-9"]  # the info table downloaded exactly once
+
+    # status_only reports the clock and the last pass without touching EDGAR.
+    status = execute("/thesis/fund_sweep", status_only=True)
+    assert status.extra["last_recorded"] == 0
+    assert status.extra["last_trigger"] == "test"
+    assert isinstance(status.extra["enabled"], bool)
 
 
 class _FakeBlock:

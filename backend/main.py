@@ -22,6 +22,8 @@ from .routers import (
     data,
     factors,
     hedge,
+    lab,
+    library,
     modeling,
     playground,
     portfolio,
@@ -37,6 +39,7 @@ from .playground import manager as playground_manager
 from .trading import manager as paper_manager
 from .stream import shutdown_all as shutdown_streams
 from .thesis import automation as idea_automation
+from .thesis import fund_watch
 from .thesis import scheduler
 
 FRONTEND_DIR = Path(__file__).resolve().parent.parent / "frontend"
@@ -56,6 +59,7 @@ async def lifespan(app: FastAPI):
     init_db()
     grader = scheduler.start()
     idea_runner = idea_automation.start()
+    fund_runner = fund_watch.start()
     # Recording from boot: free real-time data is ephemeral, so an operator
     # who names symbols here starts owning their history at startup.
     if settings.record_symbols.strip():
@@ -72,6 +76,7 @@ async def lifespan(app: FastAPI):
         yield
     finally:
         await idea_automation.stop(idea_runner)
+        await fund_watch.stop(fund_runner)
         await scheduler.stop(grader)
         # Close any upstream quote sockets so the process exits cleanly.
         await shutdown_streams()
@@ -110,7 +115,7 @@ if settings.cors_origin_list:
     )
 
 for r in (auth, user, portfolio, hedge, data, factors, backtest, reports, system, thesis,
-          modeling, assistant, stream, playground, trading, production):
+          modeling, assistant, stream, playground, trading, production, lab, library):
     app.include_router(r.router)
 # The single-name hedge simulator is not book-scoped, so it carries its own prefix.
 app.include_router(hedge.simulate_router)
@@ -137,7 +142,7 @@ if FRONTEND_DIR.exists():
         shows up as the page stuck on its "Loading…" placeholders.
         """
         response = await call_next(request)
-        if request.url.path in ("/", "/currencies") or request.url.path.startswith("/static/"):
+        if request.url.path in ("/", "/currencies", "/arbitrage", "/altdata") or request.url.path.startswith("/static/"):
             response.headers["Cache-Control"] = "no-cache, must-revalidate"
         return response
 
@@ -161,3 +166,11 @@ if FRONTEND_DIR.exists():
     @app.get("/currencies", include_in_schema=False)
     def currencies_sheet() -> HTMLResponse:
         return _serve_page("currencies.html", ("currencies.js",))
+
+    @app.get("/arbitrage", include_in_schema=False)
+    def arbitrage_sheet() -> HTMLResponse:
+        return _serve_page("arbitrage.html", ("arbitrage.js",))
+
+    @app.get("/altdata", include_in_schema=False)
+    def altdata_sheet() -> HTMLResponse:
+        return _serve_page("altdata.html", ("altdata.js",))

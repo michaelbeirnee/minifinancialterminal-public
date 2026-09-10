@@ -1,0 +1,497 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1" />
+  <title>MFT — Alt Data</title>
+  <link href="https://fonts.googleapis.com/css2?family=IBM+Plex+Sans:wght@400;500;600;700&family=IBM+Plex+Mono:wght@400;500;600&display=swap" rel="stylesheet" />
+  <link rel="stylesheet" href="/static/styles.css" />
+  <style>
+    /* The terminal's sidebar styles a <button>; this sheet also navigates
+       with plain links, which need the same dress. */
+    a.navbtn{display:block;text-decoration:none}
+  </style>
+  <script src="https://cdn.jsdelivr.net/npm/chart.js@4"></script>
+</head>
+<body>
+  <!-- The alt-data sheet: a standalone page next to the terminal, sharing
+       its stylesheet and its localStorage session but none of its JS. -->
+  <div class="terminal">
+    <header class="topbar">
+      <div class="brand-mark"></div>
+      <div class="brand-block">
+        <div class="brand">MFT</div>
+        <div class="brand-sub">ALT DATA</div>
+      </div>
+      <span class="spacer"></span>
+      <span id="who" class="who"></span>
+      <a href="/" class="ghost" style="text-decoration:none">Back to terminal</a>
+    </header>
+
+    <div class="shell">
+    <nav class="sidebar" aria-label="Sections">
+      <div class="nav-group" data-group="TERMINAL">
+        <div class="nav-group-label">TERMINAL</div>
+        <div class="nav-items">
+          <a class="navbtn" href="/">← Back to terminal</a>
+          <a class="navbtn" href="/#market">Markets</a>
+          <a class="navbtn" href="/#news">News</a>
+          <a class="navbtn" href="/#sentiment">Sentiment</a>
+          <a class="navbtn" href="/#thesis">Thesis — Stocks</a>
+        </div>
+      </div>
+      <div class="nav-group" data-group="ON THIS SHEET">
+        <div class="nav-group-label">ON THIS SHEET</div>
+        <div class="nav-items">
+          <button class="navbtn active" data-ad-sec="ad-sec-spend">Card spend</button>
+          <button class="navbtn" data-ad-sec="ad-sec-wiki">Wikipedia attention</button>
+          <button class="navbtn" data-ad-sec="ad-sec-lookup">Title lookup</button>
+          <button class="navbtn" data-ad-sec="ad-sec-trends">Google Trends</button>
+          <button class="navbtn" data-ad-sec="ad-sec-jobs">Job boards</button>
+          <button class="navbtn" data-ad-sec="ad-sec-tsa">TSA travel</button>
+          <button class="navbtn" data-ad-sec="ad-sec-rail">Rail freight</button>
+          <button class="navbtn" data-ad-sec="ad-sec-ports">Port of LA</button>
+          <button class="navbtn" data-ad-sec="ad-sec-warn">WARN layoffs</button>
+          <button class="navbtn" data-ad-sec="ad-sec-grid">Power grids</button>
+          <button class="navbtn" data-ad-sec="ad-sec-wx">Weather &amp; crops</button>
+          <button class="navbtn" data-ad-sec="ad-sec-gdelt">Geopolitics</button>
+          <button class="navbtn" data-ad-sec="ad-sec-hn">Hacker News</button>
+          <button class="navbtn" data-ad-sec="ad-sec-steam">Steam players</button>
+          <button class="navbtn" data-ad-sec="ad-sec-gh">GitHub</button>
+          <button class="navbtn" data-ad-sec="ad-sec-radar">Web traffic</button>
+          <button class="navbtn" data-ad-sec="ad-sec-st">Stocktwits</button>
+          <button class="navbtn" data-ad-sec="ad-sec-nc">Nowcasts</button>
+          <button class="navbtn" data-ad-sec="ad-sec-hs">Housing</button>
+          <button class="navbtn" data-ad-sec="ad-sec-jp">Job postings</button>
+          <button class="navbtn" data-ad-sec="ad-sec-tr">Steel &amp; trade</button>
+          <button class="navbtn" data-ad-sec="ad-sec-gov">Political</button>
+        </div>
+      </div>
+    </nav>
+    <main class="content"><div class="container">
+
+      <h1>Alt Data</h1>
+      <p class="lede" style="max-width:680px">Free alternative data on one sheet. The spend half: what US card panels say a brand actually rang up (Facteus). The attention half: what the crowd is reading about (Wikipedia pageviews), searching for (Google Trends), and who is actually hiring (public Greenhouse and Lever job boards). The physical half: planes (TSA), trains (AAR), boxes (Port of LA), layoffs (WARN), power (ERCOT/CAISO) and crops (NWS/USDA) — the real economy's pulse, days to weeks ahead of the official statistics. Overlays on a thesis, not price feeds.</p>
+
+      <div class="panel" id="ad-sec-spend">
+        <div class="panel-h">CARD SPEND — FACTEUS BRAND PANEL <span id="ad-cs-note" class="panel-note"></span></div>
+        <div class="row wrap">
+          <input id="ad-cs-brand" placeholder="Ticker or brand — e.g. CMG" value="CMG" style="width:220px">
+          <button id="ad-cs-run" class="primary">Run</button>
+          <input id="ad-cs-peers" placeholder="Compare — e.g. CMG, CAVA, SBUX" value="CMG, CAVA" style="min-width:240px">
+          <button id="ad-cs-cmp">Compare</button>
+        </div>
+        <div class="chiprow" id="ad-cs-quick">
+          <button class="chip sm" data-ad-cs="CMG">CMG</button>
+          <button class="chip sm" data-ad-cs="CAVA">CAVA</button>
+          <button class="chip sm" data-ad-cs="SBUX">SBUX</button>
+          <button class="chip sm" data-ad-cs="MCD">MCD</button>
+          <button class="chip sm" data-ad-cs="WING">WING</button>
+          <button class="chip sm" data-ad-cs="WMT">WMT</button>
+          <button class="chip sm" data-ad-cs="COST">COST</button>
+          <button class="chip sm" data-ad-cs="TGT">TGT</button>
+          <button class="chip sm" data-ad-cs="NKE">NKE</button>
+          <button class="chip sm" data-ad-cs="AMZN">AMZN</button>
+        </div>
+        <div id="ad-cs-stats" class="metrics three" style="display:none"></div>
+        <canvas id="ad-cs-chart" height="110"></canvas>
+        <div id="ad-cs-warn" class="hintline"></div>
+        <div id="ad-cs-out" class="tablewrap"><div class="empty">Loading the card panel…</div></div>
+        <div id="ad-cs-share" class="tablewrap"></div>
+        <div class="hintline">Facteus's free brand dashboard, spoken directly: monthly panel-extrapolated sales with year-over-year sales and transaction growth for ~266 tickers, plus the category market share Facteus computes against the competitors it names. The free layer trails the present by roughly a quarter (the header shows the panel's own refresh date) — read it as the cleanest free company-level comps history there is, and calibrate the attention series above against it rather than treating it as a nowcast.</div>
+      </div>
+
+      <div class="panel" id="ad-sec-wiki">
+        <div class="panel-h">WIKIPEDIA ATTENTION <span id="ad-wk-note" class="panel-note"></span></div>
+        <div class="row wrap">
+          <input id="ad-wk-pages" placeholder="Article titles, | separated — e.g. Nvidia | Tesla, Inc." value="Nvidia | Tesla, Inc. | GameStop" style="min-width:340px">
+          <label class="inline-label">Range
+            <select id="ad-wk-range">
+              <option value="30">1M</option>
+              <option value="90" selected>3M</option>
+              <option value="180">6M</option>
+              <option value="365">1Y</option>
+            </select>
+          </label>
+          <button id="ad-wk-run" class="primary">Draw</button>
+        </div>
+        <div class="chiprow" id="ad-wk-quick">
+          <button class="chip sm" data-ad-page="Nvidia">NVDA</button>
+          <button class="chip sm" data-ad-page="Tesla, Inc.">TSLA</button>
+          <button class="chip sm" data-ad-page="Apple Inc.">AAPL</button>
+          <button class="chip sm" data-ad-page="GameStop">GME</button>
+          <button class="chip sm" data-ad-page="Palantir Technologies">PLTR</button>
+          <button class="chip sm" data-ad-page="Coinbase">COIN</button>
+          <button class="chip sm" data-ad-page="Robinhood Markets">HOOD</button>
+          <button class="chip sm" data-ad-page="Advanced Micro Devices">AMD</button>
+          <button class="chip sm" data-ad-page="Bitcoin">Bitcoin</button>
+        </div>
+        <canvas id="ad-wk-chart" height="110"></canvas>
+        <div id="ad-wk-warn" class="hintline"></div>
+        <div id="ad-wk-out" class="tablewrap"><div class="empty">Loading pageviews…</div></div>
+        <div class="hintline">Daily human (non-bot) views of each article. Titles must be Wikipedia's canonical names, not tickers — a chip adds a company, or resolve a name in the lookup below. The momentum column compares the last 7 days against the 30 before them: a spike means retail attention is arriving.</div>
+      </div>
+
+      <div class="panel" id="ad-sec-lookup">
+        <div class="panel-h">TITLE LOOKUP <span id="ad-lk-note" class="panel-note"></span></div>
+        <div class="row wrap">
+          <input id="ad-lk-query" placeholder="Company or product name — e.g. Broadcom" style="min-width:260px">
+          <button id="ad-lk-run" class="primary">Search</button>
+        </div>
+        <div id="ad-lk-out" class="tablewrap"><div class="empty">Find an article's canonical title, then click a result to add it to the attention chart above.</div></div>
+      </div>
+
+      <div class="panel" id="ad-sec-trends">
+        <div class="panel-h">GOOGLE TRENDS <span id="ad-tr-note" class="panel-note"></span></div>
+        <div class="row wrap">
+          <input id="ad-tr-terms" placeholder="Up to 5 terms, comma separated" value="nvidia, ai stocks" style="min-width:280px">
+          <label class="inline-label">Window
+            <select id="ad-tr-range">
+              <option value="now 7-d">7D</option>
+              <option value="today 1-m">1M</option>
+              <option value="today 3-m">3M</option>
+              <option value="today 12-m" selected>1Y</option>
+              <option value="today 5-y">5Y</option>
+            </select>
+          </label>
+          <input id="ad-tr-geo" placeholder="Geo (blank = world) — e.g. US" style="width:180px">
+          <button id="ad-tr-run" class="primary">Draw</button>
+        </div>
+        <div class="chiprow" id="ad-tr-quick">
+          <button class="chip sm" data-ad-terms="nvidia, ai stocks">AI trade</button>
+          <button class="chip sm" data-ad-terms="recession, layoffs">Macro fear</button>
+          <button class="chip sm" data-ad-terms="buy stocks, sell stocks">Retail flow</button>
+          <button class="chip sm" data-ad-terms="bitcoin, ethereum">Crypto</button>
+          <button class="chip sm" data-ad-terms="mortgage rates, refinance">Housing</button>
+        </div>
+        <canvas id="ad-tr-chart" height="110"></canvas>
+        <div id="ad-tr-warn" class="hintline"></div>
+        <div id="ad-tr-out" class="tablewrap"><div class="empty">Search interest is the classic free attention series. Google offers no official API, so this rides the unofficial endpoint and rate-limits hard — press Draw when you want it.</div></div>
+        <div class="hintline">Values are relative: 100 is the busiest moment <em>within this query</em>, so series are comparable to each other but not across separate queries. If Google refuses (HTTP 429), wait a minute and try again.</div>
+      </div>
+
+      <div class="panel" id="ad-sec-jobs">
+        <div class="panel-h">JOB BOARDS <span id="ad-jb-note" class="panel-note"></span></div>
+        <div class="row wrap">
+          <input id="ad-jb-board" placeholder="Board slug — e.g. stripe" value="stripe" style="width:200px">
+          <label class="inline-label">Host
+            <select id="ad-jb-provider">
+              <option value="greenhouse" selected>Greenhouse</option>
+              <option value="lever">Lever</option>
+            </select>
+          </label>
+          <button id="ad-jb-run" class="primary">Load board</button>
+        </div>
+        <div class="chiprow" id="ad-jb-quick">
+          <button class="chip sm" data-ad-board="stripe" data-ad-host="greenhouse">Stripe</button>
+          <button class="chip sm" data-ad-board="coinbase" data-ad-host="greenhouse">Coinbase</button>
+          <button class="chip sm" data-ad-board="databricks" data-ad-host="greenhouse">Databricks</button>
+          <button class="chip sm" data-ad-board="airbnb" data-ad-host="greenhouse">Airbnb</button>
+          <button class="chip sm" data-ad-board="datadog" data-ad-host="greenhouse">Datadog</button>
+          <button class="chip sm" data-ad-board="palantir" data-ad-host="lever">Palantir</button>
+          <button class="chip sm" data-ad-board="plaid" data-ad-host="lever">Plaid</button>
+        </div>
+        <div id="ad-jb-stats" class="metrics three" style="display:none"></div>
+        <div id="ad-jb-depts" class="tablewrap"></div>
+        <div id="ad-jb-out" class="tablewrap"><div class="empty">Loading the default board…</div></div>
+        <div class="hintline">The slug is the last path segment of a careers page — boards.greenhouse.io/<span class="mono">slug</span> or jobs.lever.co/<span class="mono">slug</span>. Open-req counts are a per-company hiring-momentum read: compare a board against itself over time, and against competitors today.</div>
+      </div>
+
+      <div class="panel" id="ad-sec-tsa">
+        <div class="panel-h">TSA CHECKPOINT THROUGHPUT <span id="ad-ts-note" class="panel-note"></span></div>
+        <div id="ad-ts-stats" class="metrics three" style="display:none"></div>
+        <canvas id="ad-ts-chart" height="110"></canvas>
+        <div id="ad-ts-out"><div class="empty">Loading TSA passenger volumes…</div></div>
+        <div class="hintline">Daily travelers through TSA checkpoints, smoothed to a 7-day average, against the same weekday a year earlier — the cleanest free daily read on air-travel demand (airlines, hotels, OTAs). Published every morning for the prior day.</div>
+      </div>
+
+      <div class="panel" id="ad-sec-rail">
+        <div class="panel-h">RAIL FREIGHT — AAR WEEKLY <span id="ad-rl-note" class="panel-note"></span></div>
+        <div id="ad-rl-stats" class="metrics three" style="display:none"></div>
+        <canvas id="ad-rl-chart" height="110"></canvas>
+        <div id="ad-rl-out" class="tablewrap"><div class="empty">Loading the AAR weekly releases…</div></div>
+        <div class="hintline">Carloads track the industrial economy (chemicals, metals, grain, autos); intermodal tracks consumer goods off the ships. Each week is compared with the same week last year; the movers table lists the commodity groups AAR named in the latest release.</div>
+      </div>
+
+      <div class="panel" id="ad-sec-ports">
+        <div class="panel-h">PORT OF LOS ANGELES — CONTAINERS <span id="ad-pt-note" class="panel-note"></span></div>
+        <canvas id="ad-pt-chart" height="110"></canvas>
+        <div id="ad-pt-out" class="tablewrap"><div class="empty">Loading the port's TEU statistics…</div></div>
+        <div class="hintline">Monthly loaded and total TEUs from the port's own statistics table — the busiest US container port, so a decent proxy for trans-Pacific goods demand. Loaded imports lead retailer inventories by roughly a quarter. Long Beach publishes the same numbers but its site blocks automated readers.</div>
+      </div>
+
+      <div class="panel" id="ad-sec-warn">
+        <div class="panel-h">WARN LAYOFF NOTICES — CALIFORNIA <span id="ad-wn-note" class="panel-note"></span></div>
+        <div id="ad-wn-stats" class="metrics three" style="display:none"></div>
+        <div id="ad-wn-out" class="tablewrap"><div class="empty">Loading the EDD WARN workbook…</div></div>
+        <div class="hintline">Employers must file 60 days before a mass layoff, so WARN notices lead the claims data. California is the one big state with a stable machine-readable file (its workbook covers the running July–June fiscal year); other states are scattered PDFs and dashboards.</div>
+      </div>
+
+      <div class="panel" id="ad-sec-grid">
+        <div class="panel-h">POWER GRIDS <span id="ad-gr-note" class="panel-note"></span></div>
+        <div class="row wrap">
+          <label class="inline-label">Operator
+            <select id="ad-gr-provider">
+              <option value="ercot" selected>ERCOT (Texas)</option>
+              <option value="caiso">CAISO (California)</option>
+              <option value="entsoe:DE">ENTSO-E Germany</option>
+              <option value="entsoe:FR">ENTSO-E France</option>
+              <option value="entsoe:ES">ENTSO-E Spain</option>
+            </select>
+          </label>
+          <button id="ad-gr-run" class="primary">Load grid</button>
+        </div>
+        <canvas id="ad-gr-chart" height="110"></canvas>
+        <div id="ad-gr-out" class="tablewrap"><div class="empty">Today's 5-minute demand curve and the current generation mix, straight from the operator dashboards — higher frequency than anything EIA publishes. Press Load grid. (PJM and Europe's ENTSO-E publish the same but want registered keys.)</div></div>
+        <div class="hintline">Texas load is the data-center buildout trade in one line; the fuel mix shows what's on the margin — gas share sets the marginal cost, renewables share sets the volatility.</div>
+      </div>
+
+      <div class="panel" id="ad-sec-wx">
+        <div class="panel-h">WEATHER &amp; CROPS <span id="ad-wx-note" class="panel-note"></span></div>
+        <div class="row wrap">
+          <input id="ad-wx-area" placeholder="State — e.g. TX" value="TX" style="width:120px">
+          <button id="ad-wx-run" class="primary">Active alerts</button>
+          <span style="width:24px"></span>
+          <label class="inline-label">Crop
+            <select id="ad-cr-commodity">
+              <option value="CORN" selected>Corn</option>
+              <option value="SOYBEANS">Soybeans</option>
+              <option value="WHEAT, WINTER">Winter wheat</option>
+              <option value="COTTON, UPLAND">Cotton</option>
+            </select>
+          </label>
+          <button id="ad-cr-run" class="ghost">Condition</button>
+        </div>
+        <div id="ad-wx-out" class="tablewrap"><div class="empty">Active National Weather Service alerts for a state (insurers, utilities, ag) — zero alerts is the good outcome. The crop-condition series needs the free USDA NASS key (MFT_NASS_API_KEY).</div></div>
+        <canvas id="ad-cr-chart" height="100"></canvas>
+        <div id="ad-cr-warn" class="hintline"></div>
+      </div>
+
+      <div class="panel" id="ad-sec-gdelt">
+        <div class="panel-h">GEOPOLITICS — GDELT <span id="ad-gd-note" class="panel-note"></span></div>
+        <div class="row wrap">
+          <input id="ad-gd-query" placeholder="Query — e.g. tariffs" value="tariffs" style="min-width:240px">
+          <label class="inline-label">Window
+            <select id="ad-gd-range">
+              <option value="1w">1W</option>
+              <option value="1m" selected>1M</option>
+              <option value="3m">3M</option>
+              <option value="1y">1Y</option>
+            </select>
+          </label>
+          <button id="ad-gd-run" class="primary">Draw</button>
+        </div>
+        <div class="chiprow" id="ad-gd-quick">
+          <button class="chip sm" data-ad-gd="tariffs">Tariffs</button>
+          <button class="chip sm" data-ad-gd="taiwan strait">Taiwan</button>
+          <button class="chip sm" data-ad-gd="opec production">OPEC</button>
+          <button class="chip sm" data-ad-gd="sanctions russia">Sanctions</button>
+          <button class="chip sm" data-ad-gd="federal reserve">The Fed</button>
+          <button class="chip sm" data-ad-gd="ceasefire">Ceasefire</button>
+        </div>
+        <canvas id="ad-gd-chart-vol" height="80"></canvas>
+        <canvas id="ad-gd-chart-tone" height="80"></canvas>
+        <div id="ad-gd-out" class="tablewrap"><div class="empty">GDELT monitors global news in 65 languages and answers with no key — but allows one request every five seconds, so a draw takes ~10s for its two calls. Press Draw.</div></div>
+        <div class="hintline">Top chart: the query's share of all coverage GDELT monitors (attention). Bottom: average tone, where more negative is darker coverage. Volume spiking while tone falls is the signature of an escalating story.</div>
+      </div>
+
+      <div class="panel" id="ad-sec-hn">
+        <div class="panel-h">HACKER NEWS <span id="ad-hn-note" class="panel-note"></span></div>
+        <div class="row wrap">
+          <input id="ad-hn-query" placeholder="Query — e.g. nvidia" value="nvidia" style="min-width:240px">
+          <label class="inline-label">Window
+            <select id="ad-hn-range">
+              <option value="30">1M</option>
+              <option value="90" selected>3M</option>
+              <option value="180">6M</option>
+              <option value="365">1Y</option>
+            </select>
+          </label>
+          <button id="ad-hn-run" class="primary">Draw</button>
+        </div>
+        <div class="chiprow" id="ad-hn-quick">
+          <button class="chip sm" data-ad-hn="nvidia">nvidia</button>
+          <button class="chip sm" data-ad-hn="claude">claude</button>
+          <button class="chip sm" data-ad-hn="postgres">postgres</button>
+          <button class="chip sm" data-ad-hn="rust">rust</button>
+          <button class="chip sm" data-ad-hn="layoffs">layoffs</button>
+        </div>
+        <canvas id="ad-hn-chart" height="100"></canvas>
+        <div id="ad-hn-warn" class="hintline"></div>
+        <div id="ad-hn-out" class="tablewrap"><div class="empty">Weekly story counts and the top posts for any query, from Algolia's public HN index — the tech narrative in one line. Press Draw.</div></div>
+      </div>
+
+      <div class="panel" id="ad-sec-steam">
+        <div class="panel-h">STEAM PLAYERS <span id="ad-sm-note" class="panel-note"></span></div>
+        <div id="ad-sm-out" class="tablewrap"><div class="empty">Loading Steam's most-played chart…</div></div>
+        <div class="hintline">Live concurrent players for the games on Steam's top-100 chart that map to listed publishers — near-real-time engagement for TTWO, EA, MSFT, KRAFTON, CD Projekt, NetEase and friends. Rank moves week over week; a franchise bleeding players shows here months before it shows in bookings.</div>
+      </div>
+
+      <div class="panel" id="ad-sec-gh">
+        <div class="panel-h">GITHUB — DEV-TOOL ADOPTION <span id="ad-gh-note" class="panel-note"></span></div>
+        <div class="row wrap">
+          <input id="ad-gh-repos" placeholder="owner/repo, comma separated" value="mongodb/mongo, DataDog/datadog-agent, cloudflare/workerd" style="min-width:380px">
+          <button id="ad-gh-run" class="primary">Load repos</button>
+        </div>
+        <div class="chiprow" id="ad-gh-quick">
+          <button class="chip sm" data-ad-gh="mongodb/mongo">MDB</button>
+          <button class="chip sm" data-ad-gh="DataDog/datadog-agent">DDOG</button>
+          <button class="chip sm" data-ad-gh="cloudflare/workerd">NET</button>
+          <button class="chip sm" data-ad-gh="elastic/elasticsearch">ESTC</button>
+          <button class="chip sm" data-ad-gh="hashicorp/terraform">IBM/HCP</button>
+          <button class="chip sm" data-ad-gh="grafana/grafana">Grafana</button>
+          <button class="chip sm" data-ad-gh="gitlabhq/gitlabhq">GTLB</button>
+        </div>
+        <div id="ad-gh-warn" class="hintline"></div>
+        <div id="ad-gh-out" class="tablewrap"><div class="empty">Stars, open issues and release cadence per repo — slow-moving adoption signals for the dev-tool names. Keyless GitHub allows 60 requests/hour (a load costs two per repo); set MFT_GITHUB_TOKEN for 5k. Press Load repos.</div></div>
+      </div>
+
+      <div class="panel" id="ad-sec-radar">
+        <div class="panel-h">WEB TRAFFIC — CLOUDFLARE RADAR <span id="ad-rd-note" class="panel-note"></span></div>
+        <div class="row wrap">
+          <input id="ad-rd-domains" placeholder="Domains, comma separated" value="openai.com, anthropic.com" style="min-width:300px">
+          <label class="inline-label">Range
+            <select id="ad-rd-range">
+              <option value="28d">1M</option>
+              <option value="12w" selected>3M</option>
+              <option value="52w">1Y</option>
+            </select>
+          </label>
+          <button id="ad-rd-run" class="primary">Rank history</button>
+          <button id="ad-rd-top" class="ghost">Top domains</button>
+        </div>
+        <canvas id="ad-rd-chart" height="100"></canvas>
+        <div id="ad-rd-out" class="tablewrap"><div class="empty">Cloudflare's estimated domain popularity — the closest free thing to Similarweb. Needs a free API token with Radar read access (MFT_CLOUDFLARE_API_TOKEN). A falling rank line means rising traffic.</div></div>
+        <div class="hintline">Ranks come from Cloudflare's resolver traffic, so they measure visits, not revenue — best for consumer-facing names and share-shift stories (search, AI chat, e-commerce, streaming).</div>
+      </div>
+
+      <div class="panel" id="ad-sec-st">
+        <div class="panel-h">STOCKTWITS <span id="ad-st-note" class="panel-note"></span></div>
+        <div class="row wrap">
+          <input id="ad-st-symbol" placeholder="Symbol — e.g. NVDA" value="NVDA" style="width:160px">
+          <button id="ad-st-run" class="primary">Load stream</button>
+        </div>
+        <div class="chiprow" id="ad-st-quick">
+          <button class="chip sm" data-ad-st="NVDA">NVDA</button>
+          <button class="chip sm" data-ad-st="TSLA">TSLA</button>
+          <button class="chip sm" data-ad-st="GME">GME</button>
+          <button class="chip sm" data-ad-st="PLTR">PLTR</button>
+          <button class="chip sm" data-ad-st="COIN">COIN</button>
+          <button class="chip sm" data-ad-st="SPY">SPY</button>
+        </div>
+        <div id="ad-st-stats" class="metrics three" style="display:none"></div>
+        <div id="ad-st-out" class="tablewrap"><div class="empty">Loading the default stream…</div></div>
+        <div class="hintline">The latest messages on a symbol with the posters' own Bullish/Bearish tags (endpoint verified open 2026-09; Reddit's public JSON now requires a registered OAuth app, so it isn't here). Lopsided bull/bear tallies on a spiking name read contrarian, not confirmatory.</div>
+      </div>
+
+      <div class="panel" id="ad-sec-nc">
+        <div class="panel-h">NOWCASTS <span id="ad-nc-note" class="panel-note"></span></div>
+        <div id="ad-nc-stats" class="metrics three" style="display:none"></div>
+        <canvas id="ad-nc-chart-gdp" height="80"></canvas>
+        <canvas id="ad-nc-chart-wh" height="80"></canvas>
+        <div id="ad-nc-out" class="tablewrap"><div class="empty">Loading the nowcasts…</div></div>
+        <div class="hintline">Three reads that arrive before the official prints: the Atlanta Fed's GDPNow path for the current quarter (via FRED), the Cleveland Fed's daily CPI/PCE nowcasts, and the Treasury's daily withheld income/FICA taxes — a trailing 28-day sum whose year-over-year growth tracks the wage bill in near-real time. Withheld taxes are the hardest of the three to fool.</div>
+      </div>
+
+      <div class="panel" id="ad-sec-hs">
+        <div class="panel-h">HOUSING <span id="ad-hs-note" class="panel-note"></span></div>
+        <div class="row wrap">
+          <input id="ad-hs-region" placeholder="Zillow metro — e.g. Austin, TX" value="United States" style="min-width:260px">
+          <button id="ad-hs-run" class="primary">Draw</button>
+        </div>
+        <div class="chiprow" id="ad-hs-quick">
+          <button class="chip sm" data-ad-hs="United States">US</button>
+          <button class="chip sm" data-ad-hs="Austin, TX">Austin</button>
+          <button class="chip sm" data-ad-hs="Miami, FL">Miami</button>
+          <button class="chip sm" data-ad-hs="Phoenix, AZ">Phoenix</button>
+          <button class="chip sm" data-ad-hs="San Francisco, CA">SF</button>
+          <button class="chip sm" data-ad-hs="New York, NY">NYC</button>
+        </div>
+        <div id="ad-hs-stats" class="metrics three" style="display:none"></div>
+        <canvas id="ad-hs-chart-rf" height="80"></canvas>
+        <canvas id="ad-hs-chart-zr" height="80"></canvas>
+        <div id="ad-hs-out" class="tablewrap"><div class="empty">Loading the housing data…</div></div>
+        <div class="hintline">Housing as data instead of news: Redfin's national tracker (seasonally adjusted 30-day windows — top chart and table; the public file trails by a couple of months), Zillow's ZHVI home values and ZORI asking rents for any metro (bottom chart), and the 30-year mortgage rate from FRED in the tiles. The chips redraw the Zillow chart per metro; Redfin stays national.</div>
+      </div>
+
+      <div class="panel" id="ad-sec-jp">
+        <div class="panel-h">JOB POSTINGS — INDEED HIRING LAB <span id="ad-jp-note" class="panel-note"></span></div>
+        <div class="row wrap">
+          <input id="ad-jp-sector" placeholder="Sector filter (optional) — e.g. software" style="min-width:260px">
+          <button id="ad-jp-run" class="primary">Draw</button>
+        </div>
+        <div class="chiprow" id="ad-jp-quick">
+          <button class="chip sm" data-ad-jp="">All postings</button>
+          <button class="chip sm" data-ad-jp="software">Software</button>
+          <button class="chip sm" data-ad-jp="banking">Banking</button>
+          <button class="chip sm" data-ad-jp="nursing">Nursing</button>
+          <button class="chip sm" data-ad-jp="construction">Construction</button>
+          <button class="chip sm" data-ad-jp="retail">Retail</button>
+        </div>
+        <canvas id="ad-jp-chart" height="100"></canvas>
+        <div id="ad-jp-out" class="tablewrap"><div class="empty">Loading Indeed's postings index…</div></div>
+        <div class="hintline">Indeed's daily US job-postings index from their public GitHub data (February 1, 2020 = 100) — the per-company job boards above tell you about one firm; this is the whole labor market, daily, weeks ahead of JOLTS. The sector filter fetches the larger by-sector file.</div>
+      </div>
+
+      <div class="panel" id="ad-sec-tr">
+        <div class="panel-h">STEEL &amp; GLOBAL TRADE <span id="ad-tr-tr-note" class="panel-note"></span></div>
+        <div id="ad-tr-steel" class="metrics three" style="display:none"></div>
+        <div id="ad-tr-steel-note" class="hintline"></div>
+        <div class="row wrap">
+          <label class="inline-label">Reporter
+            <select id="ad-ct-reporter">
+              <option value="korea" selected>South Korea</option>
+              <option value="china">China</option>
+              <option value="germany">Germany</option>
+              <option value="japan">Japan</option>
+              <option value="vietnam">Vietnam</option>
+              <option value="usa">United States</option>
+            </select>
+          </label>
+          <label class="inline-label">Flow
+            <select id="ad-ct-flow">
+              <option value="X" selected>Exports</option>
+              <option value="M">Imports</option>
+            </select>
+          </label>
+          <button id="ad-ct-run" class="primary">Latest filed month</button>
+        </div>
+        <div id="ad-ct-warn" class="hintline"></div>
+        <div id="ad-ct-out" class="tablewrap"><div class="empty">UN Comtrade's keyless preview: pick a reporter to see the newest month it has filed, with its top partners. Reporters file months late — this is structure, not a nowcast; Korea's partner mix is still the semis-demand map. Press the button.</div></div>
+        <div class="hintline">The steel tiles above are AISI's weekly US raw-steel production — the classic old-economy pulse, updated every Monday. (The Kiel Trade Indicator was probed and has been discontinued; Korea's 20-day customs flash has no scrapeable English source — both are documented gaps, not oversights.)</div>
+      </div>
+
+      <div class="panel" id="ad-sec-gov">
+        <div class="panel-h">POLITICAL — FEDERAL MONEY <span id="ad-gv-note" class="panel-note"></span></div>
+        <div class="row wrap">
+          <input id="ad-gv-recipient" placeholder="Contractor — e.g. lockheed martin" value="lockheed martin" style="min-width:280px">
+          <button id="ad-gv-run" class="primary">Load contractor</button>
+        </div>
+        <div class="chiprow" id="ad-gv-quick">
+          <button class="chip sm" data-ad-gv="lockheed martin">LMT</button>
+          <button class="chip sm" data-ad-gv="rtx">RTX</button>
+          <button class="chip sm" data-ad-gv="northrop grumman">NOC</button>
+          <button class="chip sm" data-ad-gv="general dynamics">GD</button>
+          <button class="chip sm" data-ad-gv="boeing">BA</button>
+          <button class="chip sm" data-ad-gv="palantir">PLTR</button>
+          <button class="chip sm" data-ad-gv="anduril">Anduril</button>
+        </div>
+        <div id="ad-gv-stats" class="metrics three" style="display:none"></div>
+        <canvas id="ad-gv-chart" height="100"></canvas>
+        <div id="ad-gv-out" class="tablewrap"><div class="empty">Loading USAspending…</div></div>
+        <div class="row wrap" style="margin-top:12px">
+          <input id="ad-lb-client" placeholder="Lobbying client — e.g. nvidia" value="lockheed martin" style="min-width:280px">
+          <button id="ad-lb-run" class="ghost">Lobbying filings</button>
+        </div>
+        <div id="ad-lb-out" class="tablewrap"></div>
+        <div class="hintline">Money out and money in: quarterly federal contract obligations (chart — award flow leads a contractor's reported backlog by quarters) with the newest awards beneath, where each amount is that award's <em>lifetime</em> obligated value, not the newest action. The headline tile uses the latest <em>complete</em> fiscal quarter, and DoD reports awards with up to a 90-day delay, so the newest defense quarters always look light before they fill in. The lobbying table is the company's Senate LDA filings; amended filings can repeat a period, so the total is indicative. Both sources are keyless government APIs.</div>
+      </div>
+
+    </div></main>
+    </div><!-- /shell -->
+    <footer class="statusbar"><span id="status">READY</span></footer>
+  </div>
+
+  <script src="/static/altdata.js"></script>
+</body>
+</html>

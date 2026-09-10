@@ -54,6 +54,20 @@ def test_params_refuse_nan_and_infinity():
     assert sources.Param("int", 20, 1, 40).coerce("nan") == 20
 
 
+def test_str_param_with_choices_refuses_the_unlisted():
+    """``choices`` is a clamp for strings, and the frontend's cue for a picker."""
+    param = sources.Param("str", "sp500", None, None, "",
+                          choices=("sp500", "sp900"))
+    assert param.coerce("sp900") == "sp900"
+    assert param.coerce("SP900") == "sp900"     # shouted, but plainly meant
+    assert param.coerce("ftse100") == "sp500"   # not on the menu
+    assert param.coerce("") == "sp500"
+    assert param.describe()["choices"] == ["sp500", "sp900"]
+    # A free-text param advertises no choices, and stays a text box.
+    assert sources.Param("str", "").describe()["choices"] is None
+    assert sources.Param("str", "x").coerce("anything") == "anything"
+
+
 def test_bool_and_float_params():
     flag = sources.Param("bool", False)
     assert flag.coerce("true") is True
@@ -151,21 +165,28 @@ def test_catalogue_can_split_stock_and_sector_generators():
     stock_names = set(sources.names(sources.STOCK_UNIVERSE))
     sector_names = set(sources.names(sources.SECTOR_UNIVERSE))
     factor_names = set(sources.names(sources.FACTOR_UNIVERSE))
+    momentum_names = set(sources.names(sources.MOMENTUM_UNIVERSE))
     arb_names = set(sources.names(sources.ARBITRAGE_UNIVERSE))
 
     assert stock_names
     assert sector_names == {sources.SECTOR_ROTATION}
-    assert factor_names == {sources.FACTOR_INVESTING}
+    assert factor_names == {sources.FACTOR_INVESTING, sources.VALUE_SPREAD}
+    assert momentum_names == {sources.QUANTITATIVE_MOMENTUM}
     assert arb_names == {sources.PAIR_DISLOCATION, sources.SHARE_CLASS_SPREAD}
     assert stock_names.isdisjoint(sector_names)
     assert stock_names.isdisjoint(factor_names)
+    assert stock_names.isdisjoint(momentum_names)
     assert stock_names.isdisjoint(arb_names)
-    assert (stock_names | sector_names | factor_names | arb_names
-            == set(sources.names()))
+    assert (stock_names | sector_names | factor_names | momentum_names
+            | arb_names == set(sources.names()))
     assert sources.default_for(sources.STOCK_UNIVERSE) == sources.DEFAULT
     assert sources.default_for(sources.SECTOR_UNIVERSE) == sources.SECTOR_ROTATION
-    # DEFAULT is a stock source, so the factor tab falls back to its only member.
+    # DEFAULT is a stock source, so the factor tab falls back to its
+    # alphabetically first member.
     assert sources.default_for(sources.FACTOR_UNIVERSE) == sources.FACTOR_INVESTING
+    # The momentum tab has one member, which is therefore its default.
+    assert (sources.default_for(sources.MOMENTUM_UNIVERSE)
+            == sources.QUANTITATIVE_MOMENTUM)
     # And the arbitrage tab to its alphabetically first member.
     assert sources.default_for(sources.ARBITRAGE_UNIVERSE) == sources.PAIR_DISLOCATION
 
@@ -332,10 +353,20 @@ def test_source_menu_filters_each_generator_tab(auth_client):
     ).json()
     assert factors["default"] == sources.FACTOR_INVESTING
     assert [entry["name"] for entry in factors["sources"]] == [
-        sources.FACTOR_INVESTING
+        sources.FACTOR_INVESTING, sources.VALUE_SPREAD
     ]
     assert all(entry["universe"] == sources.FACTOR_UNIVERSE
                for entry in factors["sources"])
+
+    momentum = auth_client.get(
+        "/api/theses/triage/sources?universe=momentum"
+    ).json()
+    assert momentum["default"] == sources.QUANTITATIVE_MOMENTUM
+    assert [entry["name"] for entry in momentum["sources"]] == [
+        sources.QUANTITATIVE_MOMENTUM
+    ]
+    assert all(entry["universe"] == sources.MOMENTUM_UNIVERSE
+               for entry in momentum["sources"])
 
     arbitrage = auth_client.get(
         "/api/theses/triage/sources?universe=arbitrage"

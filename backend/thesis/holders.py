@@ -532,6 +532,63 @@ def history_13f(cik: str, filer: str, quarters: int = 8
     return books, newly, len(filings)
 
 
+def _long_issuers(book: Dict[str, Any]) -> Dict[str, Dict[str, Any]]:
+    """Long rows of one book aggregated on CUSIP issuer codes. Pure."""
+    by_code: Dict[str, Dict[str, Any]] = {}
+    for p in book["positions"]:
+        if p.get("put_call"):
+            continue
+        code = str(p.get("cusip") or "")[:6]
+        if not code:
+            continue
+        slot = by_code.setdefault(code, {"issuer": p["issuer"],
+                                         "value": 0.0, "shares": 0.0})
+        slot["value"] += p["value_usd"]
+        slot["shares"] += p["shares"]
+    return by_code
+
+
+def diff_books(prev: Dict[str, Any], curr: Dict[str, Any]) -> List[Dict[str, Any]]:
+    """Holdings changes between two books of one filer, biggest move first.
+
+    Aggregated on CUSIP issuer codes like :func:`history_table`, so a class
+    switch (GOOG for GOOGL) is a size change, not an exit-and-entry. The
+    action is driven by the *share* count — a position whose share count is
+    unchanged merely repriced over the quarter and is not a holdings change,
+    which is why value-only moves emit no row. Pure, offline-testable.
+    """
+    a, b = _long_issuers(prev), _long_issuers(curr)
+    total_a = sum(v["value"] for v in a.values())
+    total_b = sum(v["value"] for v in b.values())
+    rows: List[Dict[str, Any]] = []
+    for code in set(a) | set(b):
+        before, after = a.get(code), b.get(code)
+        if before is None:
+            action = "entered"
+        elif after is None:
+            action = "exited"
+        elif abs(after["shares"] - before["shares"]) < 0.5:
+            continue  # repriced, not traded
+        else:
+            action = "added" if after["shares"] > before["shares"] else "trimmed"
+        rows.append({
+            "issuer": (after or before)["issuer"],
+            "cusip6": code,
+            "action": action,
+            "shares_before": round(before["shares"], 0) if before else None,
+            "shares_after": round(after["shares"], 0) if after else None,
+            "value_before_usd": round(before["value"], 0) if before else None,
+            "value_after_usd": round(after["value"], 0) if after else None,
+            "pct_of_book_before": (round(100 * before["value"] / total_a, 2)
+                                   if before and total_a else None),
+            "pct_of_book_after": (round(100 * after["value"] / total_b, 2)
+                                  if after and total_b else None),
+        })
+    rows.sort(key=lambda r: -abs((r["value_after_usd"] or 0.0)
+                                 - (r["value_before_usd"] or 0.0)))
+    return rows
+
+
 def history_table(books: List[Dict[str, Any]], top: int = 15) -> Dict[str, Any]:
     """Quarter summaries and a top-holdings matrix from a run of books. Pure.
 

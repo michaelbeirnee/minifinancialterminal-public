@@ -302,7 +302,8 @@ document.querySelectorAll(".navbtn").forEach((b) => {
     if (b.dataset.view === "thesis") loadThesisView();
     if (b.dataset.view === "thesis-sectors") loadSectorThesisView();
     if (b.dataset.view === "thesis-factors") loadFactorThesisView();
-    if (b.dataset.view === "thesis-arb") loadArbThesisView();
+    if (b.dataset.view === "thesis-momentum") loadMomentumThesisView();
+    if (b.dataset.view === "strategies") loadStrategiesView();
     if (b.dataset.view === "flagged") loadFlaggedView();
     if (b.dataset.view === "modeling") loadModelingView();
     if (b.dataset.view === "assets") loadAssets();
@@ -316,6 +317,9 @@ document.querySelectorAll(".navbtn").forEach((b) => {
     if (b.dataset.view === "playground") loadPlayground();
     if (b.dataset.view === "trading") loadTradingView();
     if (b.dataset.view === "hedgefunds") loadHedgeFundsView();
+    if (b.dataset.view === "notebook") loadLabView("jupyter");
+    if (b.dataset.view === "vscode") loadLabView("vscode");
+    if (b.dataset.view === "library") loadLibraryView();
   };
 });
 
@@ -1982,6 +1986,7 @@ $("st-back").onclick = () => {
   else if (stFrom === "flagged") document.querySelector('.navbtn[data-view="flagged"]').click();
   else if (stFrom === "thesis") document.querySelector('.navbtn[data-view="thesis"]').click();
   else if (stFrom === "thesis-factors") document.querySelector('.navbtn[data-view="thesis-factors"]').click();
+  else if (stFrom === "thesis-momentum") document.querySelector('.navbtn[data-view="thesis-momentum"]').click();
   else document.querySelector('.navbtn[data-view="market"]').click();
 };
 document.querySelectorAll("#st-ranges .chip").forEach((c) => {
@@ -2300,6 +2305,7 @@ function resetStockAdvanced() {
 }
 
 function openStockAdvanced() {
+  loadAdvBook(); // snapshot endpoint with its own poll clock — refresh on every entry
   if (stAdvSym === stSym) { stResizeCharts(); return; }
   stAdvSym = stSym;
   renderStockKeyStats();
@@ -2312,6 +2318,62 @@ function openStockAdvanced() {
   loadAdvFundamentals();
   loadAdvSentiment();
   loadAdvEarnings();
+}
+
+// --- order book (Level 2 via Robinhood Gold) --------------------------------
+// Robinhood's pricebook is a snapshot endpoint, not a stream, so the panel
+// polls — and only while it is actually on screen: every pass re-checks that
+// the stock view, the Advanced mode and the same symbol are still up, and
+// stops itself the moment any of them is not.
+let stL2Timer = null;
+const stL2Visible = () =>
+  $("view-stock").classList.contains("active") && $("st-advanced").style.display !== "none";
+
+async function loadAdvBook() {
+  clearTimeout(stL2Timer); stL2Timer = null;
+  const symbolAtStart = stSym;
+  try {
+    const d = await api(`/api/v1/equity/price/pricebook?symbol=${encodeURIComponent(stSym)}&depth=12`);
+    if (symbolAtStart !== stSym) return;
+    renderAdvBook(d);
+  } catch (e) {
+    if (symbolAtStart !== stSym) return;
+    $("st-l2").innerHTML = `<div class="empty">${escapeHtml(e.message)}</div>`;
+    // A missing login or Gold subscription will not fix itself on a poll
+    // clock; a closed market or a hiccup might, so only those keep polling.
+    if (/gold|login|session|robin_stocks/i.test(e.message)) return;
+  }
+  stL2Timer = setTimeout(() => {
+    if (!stL2Visible() || symbolAtStart !== stSym) { stL2Timer = null; return; }
+    loadAdvBook();
+  }, 5000);
+}
+
+function renderAdvBook(d) {
+  const rows = d.results || [];
+  const x = d.extra || {};
+  const bids = rows.filter((r) => r.side === "bid");
+  const asks = rows.filter((r) => r.side === "ask");
+  const maxCum = Math.max(...rows.map((r) => r.size_cum || 0), 1);
+  const row = (r, side) => `
+    <div class="l2-row ${side}">
+      <span class="l2-bar" style="width:${Math.round((100 * (r.size_cum || 0)) / maxCum)}%"></span>
+      <span class="l2-price">${fmtLive(r.price)}</span>
+      <span class="l2-size">${(r.size || 0).toLocaleString("en-US")}</span>
+    </div>`;
+  const spread = x.spread != null
+    ? `${fmtLive(x.spread)} spread · mid ${fmtLive(x.mid)}` : "crossed / one-sided";
+  const share = x.imbalance != null ? Math.round(x.imbalance * 100) : null;
+  const time = x.updated_at ? new Date(x.updated_at).toLocaleTimeString() : "";
+  $("st-l2").innerHTML = `
+    <div class="l2 mono">
+      <div class="l2-side">${asks.slice().reverse().map((r) => row(r, "ask")).join("")}</div>
+      <div class="l2-mid">${spread}</div>
+      <div class="l2-side">${bids.map((r) => row(r, "bid")).join("")}</div>
+      ${share == null ? "" : `
+      <div class="l2-imb" title="Share of displayed size sitting on the bid"><span class="l2-imb-bid" style="width:${share}%"></span></div>
+      <div class="l2-meta"><span>bids ${share}%</span><span>${escapeHtml(time)}</span></div>`}
+    </div>`;
 }
 
 // --- series -----------------------------------------------------------------
@@ -8128,6 +8190,7 @@ async function loadHistory() {
         <div><div class="ret ${ret >= 0 ? "up" : "down"}">${fmtPct(ret, true)}</div>
           <div class="sh">Risk-adjusted ${(r.sharpe ?? 0).toFixed(2)}</div></div>
         <a href="/api/reports/${r.id}" onclick="return openReport(${r.id})">Full report →</a>
+        <a href="#" onclick="return saveTestFiles(${r.id})" title="Save this run's metrics, equity curve and tearsheet as files in the Library">Save to Library ↓</a>
       </div>`;
     }).join("");
   } catch (e) { setStatus("ERR: " + e.message); }
@@ -8137,6 +8200,14 @@ window.openReport = (id) => {
     .then((r) => r.text())
     .then((html) => { const w = window.open(); w.document.write(html); w.document.close(); })
     .catch((e) => setStatus("ERR: " + e.message));
+  return false;
+};
+window.saveTestFiles = (id) => {
+  setStatus("SAVING TEST FILES…");
+  api(`/api/library/tests/${id}`, { method: "POST" })
+    .then((d) => setStatus(`SAVED ${d.saved.map((s) => s.path).join(" + ")}` +
+      (d.warnings.length ? ` · ${d.warnings.join(" ")}` : "")))
+    .catch((e) => setStatus(`ERR: ${e.message}`));
   return false;
 };
 
@@ -9351,12 +9422,21 @@ $("as-suggest").querySelectorAll("[data-ask]").forEach((b) => {
 // ---------- boot ----------
 // /#assets (any data-view name) opens that view — on load and on hash change —
 // so pages outside the SPA, like the currencies sheet's sidebar, can link
-// straight into a view.
+// straight into a view. Two argument forms serve the arbitrage sheet:
+// /#stock=BRK-B opens a symbol's page, /#thesis=42 opens one thesis's detail.
 function openViewFromHash() {
-  const view = decodeURIComponent((location.hash || "").replace(/^#/, ""));
-  if (!view) return;
+  const raw = decodeURIComponent((location.hash || "").replace(/^#/, ""));
+  if (!raw) return;
+  const eq = raw.indexOf("=");
+  const view = eq < 0 ? raw : raw.slice(0, eq);
+  const arg = eq < 0 ? "" : raw.slice(eq + 1);
+  if (view === "stock" && arg) { openStock(arg); return; }
   const btn = document.querySelector(`.navbtn[data-view="${CSS.escape(view)}"]`);
   if (btn && !btn.classList.contains("active")) btn.click();
+  if (view === "thesis" && arg && /^\d+$/.test(arg)) {
+    thShowThesis(+arg).then(() =>
+      $("th-detail").scrollIntoView({ behavior: "smooth" }));
+  }
 }
 window.addEventListener("hashchange", openViewFromHash);
 
@@ -10050,10 +10130,13 @@ function thfRenderSource() {
         style="width:120px;margin-left:6px"
         value="${spec.default == null ? "" : escapeHtml(String(spec.default))}"${bounds} /></label>`;
   }).join("");
+  const verb = src.name === "value_spread" ? "Measure the spread" : "Run the regressions";
+  $("thf-run").textContent = verb;
   $("thf-cand-warn").innerHTML = "";
-  $("thf-cands").innerHTML = `<div class="empty">Press “Run the regressions” to scan.</div>`;
+  $("thf-cands").innerHTML = `<div class="empty">Press “${verb}” to scan.</div>`;
   $("thf-context").innerHTML = "";
   $("thf-factors-panel").style.display = "none";
+  $("thf-spread-panel").style.display = "none";
   $("thf-profile").style.display = "none";
 }
 
@@ -10083,8 +10166,11 @@ async function thfTriageStatus() {
   }
 }
 
-//: Fractions the factor scanner emits that read better as signed percentages.
-const THF_PERCENT_COLUMNS = new Set(["alpha_annual"]);
+//: Fractions the factor scanners emit that read better as percentages —
+//: residual alpha from the regressions; ranks, moves and growth from the
+//: value-spread sort.
+const THF_PERCENT_COLUMNS = new Set(["alpha_annual", "value_rank", "spread_percentile",
+  "one_year_change", "revenue_growth", "eps_growth"]);
 
 function thfCell(column, value) {
   if (value == null || value === "") return `<td class="dim"></td>`;
@@ -10110,7 +10196,9 @@ async function thfRunCandidates() {
   const src = thfSource();
   if (!src) return;
   const box = $("thf-cands");
-  box.innerHTML = `<div class="empty">Downloading the index and running one regression per constituent… a cold run can take a minute.</div>`;
+  box.innerHTML = `<div class="empty">${src.name === "value_spread"
+    ? "Screening the universe and reconstructing the spread day by day… a cold run can take a minute."
+    : "Downloading the index and running one regression per constituent… a cold run can take a minute."}</div>`;
   $("thf-cand-warn").innerHTML = "";
   $("thf-context").innerHTML = "";
   $("thf-profile").style.display = "none";
@@ -10133,10 +10221,17 @@ async function thfRunCandidates() {
         cols.map((c) => thfCell(c, r[c])).join("")}</tr>`).join("") +
       `</tbody></table>`;
     box.querySelectorAll("tr.clickrow").forEach((tr) => {
-      tr.onclick = () => thfShowProfile(rows[+tr.dataset.row], d.extra || {});
+      // The residual profile reads regression fields; a value-spread row has
+      // none, so its click goes straight to the research view instead.
+      tr.onclick = () => {
+        const row = rows[+tr.dataset.row];
+        if (typeof row.alpha_tstat === "number") thfShowProfile(row, d.extra || {});
+        else openStock(row.symbol, "thesis-factors");
+      };
     });
     thfRenderContext(d.extra || {});
     thfRenderFactors(d.extra || {});
+    thfRenderSpread(d.extra || {});
   } catch (e) {
     box.innerHTML = `<div class="empty">${escapeHtml(e.message)}</div>`;
   }
@@ -10152,6 +10247,10 @@ function thfRenderContext(x) {
     bits.push(`at this gate ≈${x.expected_by_chance} of ${x.tested} clear by luck alone — ` +
       `read every t-stat above as one draw among ${x.tested}`);
   }
+  // The value-spread scanner's own accounting; absent from the regressions.
+  if (x.universe_count != null) bits.push(`${x.universe_count} names ranked`);
+  if (x.dropped_thin) bits.push(`${x.dropped_thin} dropped without two valuation measures`);
+  if (x.thin_history) bits.push(`${x.thin_history} dropped for thin price history`);
   $("thf-context").innerHTML = bits.length
     ? `<div class="hintline" style="margin-top:8px">${bits.join(" · ")}</div>` : "";
 }
@@ -10182,6 +10281,63 @@ function thfRenderFactors(x) {
       THF_FACTORS.map(([b]) => `<td class="num${a === b ? " dim" : ""}">${
         corr[a] && corr[a][b] != null ? corr[a][b].toFixed(2) : "—"}</td>`).join("")}</tr>`).join("") +
     `</tbody></table>` : "";
+}
+
+//: The spread series' fixed identity: payload key, label, chart hue, dash.
+//: The composite is the headline and keeps the terminal green; the
+//: per-measure series are context and draw dashed in the factor palette.
+const THF_SPREAD_SERIES = [
+  ["composite", "Composite (geometric mean)", "#00c805", false],
+  ["pb", "Price / book", "#5ac8fa", true],
+  ["pe", "Trailing P/E", "#e0b400", true],
+  ["fpe", "Forward P/E", "#9aa0a6", true],
+];
+
+function thfRenderSpread(x) {
+  const vs = x.value_spread;
+  const panel = $("thf-spread-panel");
+  if (!vs || !vs.series || !Array.isArray(vs.series.dates) || !vs.series.dates.length) {
+    panel.style.display = "none";
+    return;
+  }
+  panel.style.display = "";
+  const now = vs.now || {};
+  const chips = [];
+  if (now.composite != null) {
+    chips.push(`<span class="panel-note" style="margin-left:0">expensive tercile pays
+      <span class="mono">${now.composite.toFixed(2)}×</span> the cheap tercile’s multiples</span>`);
+  }
+  if (vs.percentile != null) {
+    chips.push(`<span class="panel-note" style="margin-left:0"><span class="mono">${
+      Math.round(vs.percentile * 100)}th</span> percentile of this lookback${
+      vs.zscore != null ? ` · z <span class="mono">${(vs.zscore >= 0 ? "+" : "") + vs.zscore.toFixed(1)}</span>` : ""}${
+      vs.series_mean != null ? ` · typical <span class="mono">${vs.series_mean.toFixed(2)}×</span>` : ""}</span>`);
+  }
+  chips.push(`<span class="panel-note" style="margin-left:0">${
+    vs.sector_neutral ? "sector-neutral ranks" : "whole-universe ranks"} · ${
+    vs.breakpoint_pct != null ? vs.breakpoint_pct : 30}% legs</span>`);
+  $("thf-spread-now").innerHTML = chips.join("");
+  drawLine("thf-spread-chart", vs.series.dates,
+    THF_SPREAD_SERIES.filter(([key]) => Array.isArray(vs.series[key]))
+      .map(([key, label, color, dash]) => ({ label, color, dash, data: vs.series[key] })),
+    { fitBox: true });
+  const legs = vs.legs || {};
+  const mult = (v) => (v != null ? v.toFixed(1) + "x" : "—");
+  const legRow = (name, leg, klass) => leg ? `<tr>
+      <td class="${klass}">${name}</td>
+      <td class="num">${leg.count ?? "—"}</td>
+      <td class="num">${mult(leg.median_pb)}</td>
+      <td class="num">${mult(leg.median_pe)}</td>
+      <td class="num">${mult(leg.median_fpe)}</td>
+      <td class="num">${leg.median_market_cap != null ? fmtBig(leg.median_market_cap) : "—"}</td>
+      <td class="num ${leg.median_one_year_change != null ? cls(leg.median_one_year_change) : "dim"}">${
+        leg.median_one_year_change != null ? fmtPct(leg.median_one_year_change, true) : "—"}</td>
+      <td class="dim">${escapeHtml((leg.largest || []).join(", "))}</td>
+    </tr>` : "";
+  $("thf-spread-legs").innerHTML = `<table><thead><tr><th>tercile</th><th class="num">names</th>
+      <th class="num">med P/B</th><th class="num">med P/E</th><th class="num">med fwd P/E</th>
+      <th class="num">med cap</th><th class="num">med 1y</th><th>largest members</th></tr></thead><tbody>${
+    legRow("cheap", legs.cheap, "pos") + legRow("expensive", legs.expensive, "neg")}</tbody></table>`;
 }
 
 function thfShowProfile(row, extra) {
@@ -10498,9 +10654,6 @@ function thBindOnce() {
   $("thf-run").onclick = thfRunCandidates;
   $("thf-triage-run").onclick = thfTriageRun;
   $("thf-refresh").onclick = thfLoadTheses;
-  $("tha-run").onclick = thaRunCandidates;
-  $("tha-triage-run").onclick = thaTriageRun;
-  $("tha-refresh").onclick = thaLoadTheses;
 
   $("th-create").onclick = async () => {
     const title = $("th-new-title").value.trim();
@@ -11505,9 +11658,51 @@ $("fg-scan-symbol").onkeydown = (ev) => { if (ev.key === "Enter") fgRunScan(); }
 // ---------- hedge fund viewer ----------
 let hfLoaded = false;
 
-function loadHedgeFundsView() {
+//: Category order and labels for the fund picker's optgroups; the roster
+//: itself comes from /thesis/watched_funds so the backend watchlist stays
+//: the single source of truth.
+const HF_KIND_LABELS = {
+  quant: "Quant", value: "Value", trend: "Trend / TA", growth: "Growth",
+  macro: "Macro", activist: "Activists", sovereign: "Sovereign wealth",
+};
+
+function hfFillFundSelect(sel, d) {
+  const byKind = {};
+  (d.results || []).forEach((r) => { (byKind[r.kind] = byKind[r.kind] || []).push(r); });
+  sel.innerHTML = `<option value="">Any other 13F filer — type a name →</option>` +
+    (d.extra?.kinds || Object.keys(byKind)).map((kind) => byKind[kind] ? `
+      <optgroup label="${escapeHtml(HF_KIND_LABELS[kind] || kind)}">${byKind[kind].map((r) =>
+        `<option value="${escapeHtml(r.slug)}">${escapeHtml(r.fund)}</option>`).join("")}
+      </optgroup>` : "").join("");
+}
+
+async function loadHedgeFundsView() {
   if (hfLoaded) return;
   hfLoaded = true;
+  hfSweepStatus();
+  try {
+    const d = await api("/api/v1/thesis/watched_funds");
+    // Picking a fund is the whole gesture — the book (or history) loads on
+    // selection; the free-text boxes only matter outside the watchlist.
+    const wiring = [
+      ["hf-fund", "hf-query", hfRunBook],
+      ["hfh-fund", "hfh-query", hfhRun],
+    ];
+    for (const [pickId, queryId, run] of wiring) {
+      const pick = $(pickId);
+      if (!pick) continue;
+      hfFillFundSelect(pick, d);
+      pick.onchange = () => {
+        $(queryId).style.display = pick.value ? "none" : "";
+        if (pick.value) run();
+        else $(queryId).focus();
+      };
+    }
+  } catch (e) {
+    const pick = $("hf-fund");
+    if (pick) pick.innerHTML = `<option value="">watchlist unavailable — type a name →</option>`;
+    $("hf-warn").textContent = e.message;
+  }
   $("hf-query").focus();
 }
 
@@ -11533,14 +11728,17 @@ function hfBookRow(r, i) {
 }
 
 async function hfRunBook() {
-  const q = $("hf-query").value.trim();
+  const slug = ($("hf-fund") || {}).value || "";
+  const q = slug || $("hf-query").value.trim();
   if (!q) { $("hf-query").focus(); return; }
-  $("hf-note").textContent = `resolving ${q} on EDGAR…`;
+  $("hf-note").textContent = slug ? `reading the newest 13F…` : `resolving ${q} on EDGAR…`;
   $("hf-warn").innerHTML = "";
   $("hf-out").innerHTML = `<div class="empty">Resolving the filer, then reading its newest 13F information table…</div>`;
   setStatus("HEDGE FUNDS: " + q.toUpperCase());
   try {
-    const d = await api(`/api/v1/thesis/fund_lookup?query=${encodeURIComponent(q)}&limit=${$("hf-limit").value}`);
+    const d = slug
+      ? await api(`/api/v1/thesis/fund_holdings?fund=${encodeURIComponent(slug)}&limit=${$("hf-limit").value}`)
+      : await api(`/api/v1/thesis/fund_lookup?query=${encodeURIComponent(q)}&limit=${$("hf-limit").value}`);
     const x = d.extra || {};
     $("hf-note").textContent =
       `${x.filer || "?"} (CIK ${x.cik || "?"}) · period ${x.period || "?"} · filed ${x.filed || "?"} · ` +
@@ -11596,9 +11794,6 @@ async function hfRunWhoHolds() {
 
 $("hf-run").onclick = hfRunBook;
 $("hf-query").onkeydown = (ev) => { if (ev.key === "Enter") hfRunBook(); };
-$("hf-quick").querySelectorAll("[data-hf-q]").forEach((c) => {
-  c.onclick = () => { $("hf-query").value = c.dataset.hfQ; hfRunBook(); };
-});
 $("hf-wh-run").onclick = hfRunWhoHolds;
 $("hf-wh-symbol").onkeydown = (ev) => { if (ev.key === "Enter") hfRunWhoHolds(); };
 
@@ -11654,15 +11849,18 @@ $("hfc-run").onclick = hfcRun;
 
 // --- history tab: one filer's book through time, recorded as it is read ----
 async function hfhRun() {
-  const q = $("hfh-query").value.trim();
+  const slug = ($("hfh-fund") || {}).value || "";
+  const q = slug || $("hfh-query").value.trim();
   if (!q) { $("hfh-query").focus(); return; }
-  $("hfh-note").textContent = `resolving ${q} on EDGAR…`;
+  const target = slug ? `fund=${encodeURIComponent(slug)}` : `query=${encodeURIComponent(q)}`;
+  $("hfh-note").textContent = slug ? "reading the recorded books…" : `resolving ${q} on EDGAR…`;
   $("hfh-warn").innerHTML = "";
   $("hfh-matrix").innerHTML = "";
   $("hfh-out").innerHTML = `<div class="empty">Reading one 13F per quarter — quarters not yet on record come from EDGAR…</div>`;
   setStatus("HEDGE FUNDS: HISTORY " + q.toUpperCase());
+  hfdRun(target);
   try {
-    const d = await api(`/api/v1/thesis/fund_history?query=${encodeURIComponent(q)}&quarters=${$("hfh-quarters").value}`);
+    const d = await api(`/api/v1/thesis/fund_history?${target}&quarters=${$("hfh-quarters").value}`);
     const x = d.extra || {};
     $("hfh-note").textContent =
       `${x.filer || "?"} (CIK ${x.cik || "?"}) · ${d.results.length} of ${x.quarters_available} quarters on EDGAR · ` +
@@ -11704,8 +11902,91 @@ function hfhRenderMatrix(x) {
     `</tr>`).join("") + `</table></div>`;
 }
 
+// --- holdings changes: what the fund actually traded, filing to filing ----
+async function hfdRun(target) {
+  const note = $("hfd-note");
+  const box = $("hfd-out");
+  if (!note || !box) return;
+  note.textContent = "computing quarter-over-quarter changes…";
+  box.innerHTML = `<div class="empty">Diffing consecutive recorded books…</div>`;
+  try {
+    const quarters = Math.min(parseInt($("hfh-quarters").value, 10) || 8, 12);
+    const d = await api(`/api/v1/thesis/fund_changes?${target}&quarters=${quarters}&top=15`);
+    const x = d.extra || {};
+    const rows = d.results || [];
+    note.textContent = `${x.filer || "?"} · ${(x.transitions || []).length} filing-to-filing transition(s)`;
+    if (!rows.length) {
+      box.innerHTML = `<div class="empty">No holdings changes across the loaded quarters — the book's share counts did not move.</div>`;
+      return;
+    }
+    const act = (a) => `<span class="${a === "entered" || a === "added" ? "pos" : "neg"}">${escapeHtml(a)}</span>`;
+    const pct = (v) => (v != null ? v.toFixed(1) + "%" : "—");
+    box.innerHTML = `<div class="tablewrap"><table>
+      <tr><th>Quarter</th><th style="text-align:left">Issuer</th><th>Action</th>
+      <th>Shares before</th><th>Shares after</th><th>Value before</th><th>Value after</th><th>% of book</th></tr>` +
+      rows.map((r) => `<tr>
+        <td class="mono">${escapeHtml((r.period_to || "").slice(0, 7))}</td>
+        <td style="text-align:left;white-space:normal;max-width:260px">${escapeHtml(r.issuer || "")}</td>
+        <td>${act(r.action)}</td>
+        <td class="mono">${fgCount(r.shares_before)}</td>
+        <td class="mono">${fgCount(r.shares_after)}</td>
+        <td class="mono">${hfMoney(r.value_before_usd)}</td>
+        <td class="mono">${hfMoney(r.value_after_usd)}</td>
+        <td class="mono dim">${pct(r.pct_of_book_before)} → ${pct(r.pct_of_book_after)}</td>
+      </tr>`).join("") + `</table></div>` +
+      `<div class="hintline">${escapeHtml((d.warnings || []).join(" "))}</div>`;
+  } catch (e) {
+    note.textContent = "";
+    box.innerHTML = `<div class="empty">${escapeHtml(e.message)}</div>`;
+  }
+}
+
+// --- automatic capture: the clock's status, and a run-now button ----------
+async function hfSweepStatus() {
+  const note = $("hfs-note");
+  if (!note) return;
+  try {
+    const d = await api("/api/v1/thesis/fund_sweep?status_only=true");
+    const x = d.extra || {};
+    note.textContent = x.enabled
+      ? `checks every watched fund every ${x.interval_hours}h · last pass ${
+          x.last_run ? `${timeAgo(x.last_run)} — ${x.last_recorded ?? 0} newly recorded` : "not yet since the server started"}`
+      : "clock switched off (MFT_FUND_SWEEP_INTERVAL_HOURS=0) — the button still checks on demand";
+  } catch (e) {
+    note.textContent = e.message;
+  }
+}
+
+async function hfSweepRun() {
+  const btn = $("hfs-run");
+  btn.disabled = true;
+  $("hfs-out").innerHTML = `<div class="empty">Checking every watched fund's EDGAR index — a cold pass can take a minute or two…</div>`;
+  try {
+    const d = await api("/api/v1/thesis/fund_sweep");
+    const x = d.extra || {};
+    const interesting = (d.results || []).filter((r) => r.status !== "current");
+    $("hfs-out").innerHTML =
+      `<div class="hintline">${x.checked ?? "?"} funds checked · ${x.recorded ?? 0} new filing(s) recorded · ${x.errors ?? 0} error(s)</div>` +
+      (interesting.length ? `<div class="tablewrap"><table>
+        <tr><th style="text-align:left">Fund</th><th>Status</th><th>Period</th><th>Filed</th><th style="text-align:left">Note</th></tr>` +
+        interesting.map((r) => `<tr>
+          <td style="text-align:left">${escapeHtml(r.fund || "")}</td>
+          <td class="${r.status === "recorded" ? "pos" : r.status === "error" ? "neg" : "dim"}">${escapeHtml(r.status || "")}</td>
+          <td class="mono">${escapeHtml(r.period || "")}</td>
+          <td class="mono dim">${escapeHtml(r.filed || "")}</td>
+          <td style="text-align:left" class="dim">${escapeHtml(r.note || "")}</td>
+        </tr>`).join("") + `</table></div>`
+        : `<div class="empty">Every watched fund's newest 13F was already on record.</div>`);
+    hfSweepStatus();
+  } catch (e) {
+    $("hfs-out").innerHTML = `<div class="empty">${escapeHtml(e.message)}</div>`;
+  }
+  btn.disabled = false;
+}
+
 $("hfh-run").onclick = hfhRun;
 $("hfh-query").onkeydown = (ev) => { if (ev.key === "Enter") hfhRun(); };
+$("hfs-run").onclick = hfSweepRun;
 
 // ---------- sentiment NLP ----------
 // Claude reads the headlines instead of the word list. Strictly press-to-run:
@@ -11814,55 +12095,304 @@ function renderNlpRun(d) {
 $("sn-run").onclick = snRun;
 $("sn-symbol").onkeydown = (ev) => { if (ev.key === "Enter") snRun(); };
 
-// ---------- arbitrage thesis generation ----------
-// Same shape as the sector and factor workspaces: the source registry owns the
-// split, so this module is a picker over universe="arbitrage" plus the shared
-// triage flow. Another arbitrage funnel registered server-side shows up here
-// unchanged.
-let thaLoaded = false;
-let thaSources = null;
+// ---------- lab (embedded jupyterlab + vs code) ----------
+// Each tool is a real local server the backend starts on demand; the iframe
+// then talks to it directly on its own port (same hostname as this page, so
+// its cookies stay same-site). Status is only polled while a server is coming
+// up — VS Code's first-ever start downloads its web bits, which takes minutes.
+const LAB = {
+  jupyter: { label: "JupyterLab", note: "nb-note", out: "nb-out", wrap: "nb-wrap",
+             frame: "nb-frame", start: "nb-start", stop: "nb-stop", open: "nb-open",
+             src: null, timer: null },
+  vscode:  { label: "VS Code", note: "vsc-note", out: "vsc-out", wrap: "vsc-wrap",
+             frame: "vsc-frame", start: "vsc-start", stop: "vsc-stop", open: "vsc-open",
+             src: null, timer: null },
+};
 
-async function loadArbThesisView() {
-  if (thaLoaded) return;
-  thaLoaded = true;
-  await thaLoadSources();
-  thaLoadTheses();
-  thaTriageStatus();
+function labUrl(tool, st) {
+  const base = `http://${location.hostname}:${st.port}${st.path}`;
+  return tool === "jupyter" && st.token ? `${base}?token=${encodeURIComponent(st.token)}` : base;
 }
 
-function thaSource() {
-  if (!thaSources) return null;
-  return thaSources.sources.find((s) => s.name === $("tha-source").value) || null;
+function labMessage(tool, msg, kind) {
+  const t = LAB[tool];
+  $(t.wrap).style.display = "none";
+  $(t.out).style.display = "";
+  $(t.out).innerHTML = `<div class="${kind === "err" ? "errbox" : "empty"}">${escapeHtml(msg)}</div>`;
 }
 
-async function thaLoadSources() {
+async function loadLabView(tool) {
+  const t = LAB[tool];
+  clearTimeout(t.timer);
+  let data;
+  try { data = await api("/api/lab/status"); }
+  catch (e) {
+    // One flaky status read must not strand a spinning "STARTING…" panel.
+    if ((t.retries = (t.retries || 0) + 1) <= 5) {
+      t.timer = setTimeout(() => loadLabView(tool), 2000);
+      return;
+    }
+    labMessage(tool, e.message, "err");
+    return;
+  }
+  t.retries = 0;
+  const st = data.tools[tool];
+  const running = st.state === "ready" || st.state === "starting";
+  $(t.start).style.display = data.enabled && st.state === "stopped" ? "" : "none";
+  $(t.stop).style.display = data.enabled && running ? "" : "none";
+  $(t.open).style.display = st.state === "ready" ? "" : "none";
+  if (!data.enabled) {
+    $(t.note).textContent = "OFF";
+    labMessage(tool, "The embedded tools are switched off on this deployment (MFT_LAB_ENABLED).", "err");
+  } else if (st.state === "ready") {
+    let url = labUrl(tool, st);
+    // A pending file (Library's "Open in Notebook") targets JupyterLab's
+    // /lab/tree/<path>, which opens that file once the frame loads.
+    if (tool === "jupyter" && t.pendingPath) {
+      const p = t.pendingPath.split("/").map(encodeURIComponent).join("/");
+      url = `http://${location.hostname}:${st.port}/lab/tree/${p}` +
+        (st.token ? `?token=${encodeURIComponent(st.token)}` : "");
+      t.pendingPath = null;
+    }
+    if (t.src !== url) { $(t.frame).src = url; t.src = url; }
+    $(t.out).style.display = "none";
+    $(t.wrap).style.display = "";
+    $(t.note).textContent = `RUNNING · port ${st.port}`;
+  } else if (st.state === "starting") {
+    $(t.note).textContent = "STARTING…";
+    labMessage(tool, `${t.label} is starting…` + (tool === "vscode"
+      ? " The first-ever start downloads its web server, which can take a few minutes."
+      : ""), "empty");
+    t.timer = setTimeout(() => loadLabView(tool), 1500);
+  } else if (st.state === "port_busy") {
+    $(t.note).textContent = "PORT BUSY";
+    labMessage(tool, `Port ${st.port} is already serving something this terminal did not start. ` +
+      `Stop it, or set MFT_LAB_${tool.toUpperCase()}_PORT to a free port and restart the API.`, "err");
+  } else if (!st.installed) {
+    $(t.note).textContent = "NOT INSTALLED";
+    labMessage(tool, tool === "jupyter"
+      ? "JupyterLab is not installed — `brew install jupyterlab`, then come back and press Start."
+      : "The VS Code CLI was not found — install Visual Studio Code (its app bundle ships the CLI), then press Start.", "err");
+  } else {
+    // Arriving here to open a specific file (Library) starts the server
+    // rather than asking for a second click.
+    if (t.pendingPath && st.installed) { labStart(tool); return; }
+    $(t.note).textContent = "STOPPED";
+    labMessage(tool, `${t.label} is not running. Start it to embed it here.`, "empty");
+  }
+}
+
+async function labStart(tool) {
+  const t = LAB[tool];
+  $(t.start).style.display = "none";
+  labMessage(tool, `Starting ${t.label}…`, "empty");
+  try { await api(`/api/lab/${tool}/start`, { method: "POST" }); }
+  catch (e) { setStatus(`ERR: ${e.message}`); labMessage(tool, e.message, "err"); return; }
+  loadLabView(tool);
+}
+
+async function labStop(tool) {
+  const t = LAB[tool];
+  clearTimeout(t.timer);
+  try { await api(`/api/lab/${tool}/stop`, { method: "POST" }); }
+  catch (e) { setStatus(`ERR: ${e.message}`); }
+  $(t.frame).src = "about:blank";
+  t.src = null;
+  loadLabView(tool);
+}
+
+$("nb-start").onclick = () => labStart("jupyter");
+$("nb-stop").onclick = () => labStop("jupyter");
+$("nb-open").onclick = () => { if (LAB.jupyter.src) window.open(LAB.jupyter.src, "_blank", "noopener"); };
+$("vsc-start").onclick = () => labStart("vscode");
+$("vsc-stop").onclick = () => labStop("vscode");
+$("vsc-open").onclick = () => { if (LAB.vscode.src) window.open(LAB.vscode.src, "_blank", "noopener"); };
+
+// ---------- library (saved research files) ----------
+// A shelf over library/ and notebooks/ in the repo — the same tree the lab
+// tabs edit, so "Open in Notebook" is just pointing JupyterLab at the path.
+let libSelected = null;
+
+function fmtBytes(n) {
+  return n >= 1048576 ? (n / 1048576).toFixed(1) + " MB"
+       : n >= 1024 ? (n / 1024).toFixed(1) + " KB" : n + " B";
+}
+
+async function loadLibraryView() {
   try {
-    thaSources = await api("/api/theses/triage/sources?universe=arbitrage");
+    const d = await api("/api/library/files");
+    $("lib-note").textContent = `${d.files.length} file${d.files.length === 1 ? "" : "s"}`;
+    if (!d.files.length) {
+      $("lib-out").innerHTML = `<div class="empty">Nothing saved yet. Create a file here,
+        press “Save to Library” on a run in Past tests, or drop files into
+        library/ or notebooks/ — they all show up in this list.</div>`;
+      return;
+    }
+    $("lib-out").innerHTML = `<div class="tablewrap"><table>
+      <thead><tr><th>File</th><th>Kind</th><th>Size</th><th>Modified</th></tr></thead>
+      <tbody>${d.files.map((f) => `<tr data-path="${escapeHtml(f.path)}" style="cursor:pointer">
+        <td class="mono">${escapeHtml(f.path)}</td>
+        <td><span class="chip sm">${escapeHtml(f.kind)}</span></td>
+        <td>${fmtBytes(f.size)}</td>
+        <td class="dim">${escapeHtml((f.modified || "").slice(0, 16).replace("T", " "))}</td>
+      </tr>`).join("")}</tbody></table></div>`;
+    $("lib-out").querySelectorAll("tr[data-path]").forEach((tr) => {
+      tr.onclick = () => libPreview(tr.dataset.path);
+    });
   } catch (e) {
-    $("tha-cand-note").textContent = e.message;
-    return;
+    $("lib-out").innerHTML = `<div class="errbox">${escapeHtml(e.message)}</div>`;
   }
-  $("tha-source").innerHTML = thaSources.sources.map((s) =>
-    `<option value="${escapeHtml(s.name)}"${s.name === thaSources.default ? " selected" : ""}>${
-      escapeHtml(s.label)}</option>`).join("");
-  $("tha-source").onchange = thaRenderSource;
-  thaRenderSource();
 }
 
-function thaRenderSource() {
-  const src = thaSource();
-  if (!src) {
-    $("tha-cand-note").textContent = "No arbitrage idea sources are registered.";
+async function libPreview(path) {
+  libSelected = path;
+  $("lib-preview-panel").style.display = "";
+  $("lib-preview-name").textContent = path;
+  $("lib-preview").textContent = "Loading…";
+  try {
+    const d = await api(`/api/library/file?path=${encodeURIComponent(path)}`);
+    $("lib-preview").textContent = d.content ?? d.note ?? "";
+  } catch (e) {
+    $("lib-preview").textContent = `ERR: ${e.message}`;
+  }
+}
+
+// New-file templates arrive wired to the data layer: on the venv kernel the
+// `mft` facade imports directly, so a fresh file is one run away from data.
+function libNotebookTemplate() {
+  return JSON.stringify({
+    cells: [
+      { cell_type: "markdown", metadata: {}, source: [
+        "On the **Python (MFT .venv)** kernel, `backend.*` and the `mft` facade import directly.\n",
+        "A saved past test loads with `pd.read_json(\"../library/tests/<file>.json\")`."] },
+      { cell_type: "code", execution_count: null, metadata: {}, outputs: [], source: [
+        "from backend.core.interface import mft\n", "\n",
+        "q = mft.equity.price.quote(symbol=\"AAPL\").results[0]\n",
+        "print(q[\"symbol\"], q[\"last_price\"])"] },
+    ],
+    metadata: { kernelspec: { display_name: "Python (MFT .venv)", language: "python", name: "mft-venv" },
+                language_info: { name: "python" } },
+    nbformat: 4, nbformat_minor: 5,
+  }, null, 1);
+}
+
+const LIB_SCRIPT_TEMPLATE = `"""Scratch script — run it on the project venv (.venv/bin/python).
+
+The whole platform imports directly: \`mft\` carries every data command, and a
+past test saved from the Past tests tab loads straight into pandas:
+    import json, pandas as pd
+    doc = json.load(open("library/tests/<file>.json"))
+    equity = pd.Series(doc["equity"])
+"""
+from backend.core.interface import mft
+
+q = mft.equity.price.quote(symbol="AAPL").results[0]
+print(q["symbol"], q["last_price"])
+`;
+
+async function libNew(kind) {
+  const name = prompt(kind === "notebook"
+    ? "Notebook name (saved in notebooks/):" : "Script name (saved in library/):");
+  if (!name || !name.trim()) return;
+  const clean = name.trim().replace(/\.(ipynb|py)$/i, "").replace(/[^\w.\- ]+/g, "_");
+  const path = kind === "notebook" ? `notebooks/${clean}.ipynb` : `library/${clean}.py`;
+  try {
+    await api("/api/library/save", { method: "POST",
+      body: { path, content: kind === "notebook" ? libNotebookTemplate() : LIB_SCRIPT_TEMPLATE } });
+    setStatus(`SAVED ${path}`);
+    await loadLibraryView();
+    libPreview(path);
+  } catch (e) { setStatus(`ERR: ${e.message}`); }
+}
+
+$("lib-new-note").onclick = () => libNew("notebook");
+$("lib-new-script").onclick = () => libNew("script");
+$("lib-refresh").onclick = () => loadLibraryView();
+$("lib-open-nb").onclick = () => {
+  if (!libSelected) return;
+  LAB.jupyter.pendingPath = libSelected;
+  document.querySelector('.navbtn[data-view="notebook"]').click();
+};
+$("lib-download").onclick = async () => {
+  if (!libSelected) return;
+  try {
+    const res = await fetch(`/api/library/download?path=${encodeURIComponent(libSelected)}`,
+      { headers: { Authorization: `Bearer ${token}` } });
+    if (!res.ok) throw new Error(`HTTP ${res.status}`);
+    const a = document.createElement("a");
+    a.href = URL.createObjectURL(await res.blob());
+    a.download = libSelected.split("/").pop();
+    a.click();
+    URL.revokeObjectURL(a.href);
+  } catch (e) { setStatus(`ERR: ${e.message}`); }
+};
+$("lib-delete").onclick = async () => {
+  if (!libSelected) return;
+  if (!confirm(`Delete "${libSelected}"? The file is removed from disk.`)) return;
+  try {
+    await api("/api/library/delete", { method: "POST", body: { path: libSelected } });
+    $("lib-preview-panel").style.display = "none";
+    libSelected = null;
+    await loadLibraryView();
+    setStatus("DELETED");
+  } catch (e) { setStatus(`ERR: ${e.message}`); }
+};
+
+// ---------- momentum thesis generation (Gray & Vogel) ----------
+// Same shape as the factor workspace: the source registry owns the split, so
+// this module is a picker over universe="momentum" plus the shared triage
+// flow. A second momentum funnel registered server-side shows up unchanged.
+let thmLoaded = false;
+let thmSources = null;
+
+async function loadMomentumThesisView() {
+  if (thmLoaded) return;
+  thmLoaded = true;
+  await thmLoadSources();
+  thmLoadTheses();
+  thmTriageStatus();
+}
+
+function thmSource() {
+  if (!thmSources) return null;
+  return thmSources.sources.find((s) => s.name === $("thm-source").value) || null;
+}
+
+async function thmLoadSources() {
+  try {
+    thmSources = await api("/api/theses/triage/sources?universe=momentum");
+  } catch (e) {
+    $("thm-cand-note").textContent = e.message;
     return;
   }
-  $("tha-cand-note").textContent = src.scope;
-  $("tha-params").innerHTML = Object.entries(src.params || {}).map(([name, spec]) => {
-    const id = `tha-p-${name}`;
+  $("thm-source").innerHTML = thmSources.sources.map((s) =>
+    `<option value="${escapeHtml(s.name)}"${s.name === thmSources.default ? " selected" : ""}>${
+      escapeHtml(s.label)}</option>`).join("");
+  $("thm-source").onchange = thmRenderSource;
+  thmRenderSource();
+}
+
+function thmRenderSource() {
+  const src = thmSource();
+  if (!src) {
+    $("thm-cand-note").textContent = "No momentum idea sources are registered.";
+    return;
+  }
+  $("thm-cand-note").textContent = src.scope;
+  $("thm-params").innerHTML = Object.entries(src.params || {}).map(([name, spec]) => {
+    const id = `thm-p-${name}`;
     const label = escapeHtml(name.replace(/_/g, " "));
     const title = escapeHtml(spec.help || "");
     if (spec.kind === "bool") {
       return `<label class="panel-note" style="margin-left:0" title="${title}">
         <input type="checkbox" id="${id}"${spec.default ? " checked" : ""} /> ${label}</label>`;
+    }
+    // A param that enumerates its values is a picker, not a text box.
+    if (Array.isArray(spec.choices) && spec.choices.length) {
+      return `<label class="panel-note" style="margin-left:0" title="${title}">${label}
+        <select id="${id}" class="mono" style="margin-left:6px">${spec.choices.map((c) =>
+          `<option value="${escapeHtml(c)}"${c === spec.default ? " selected" : ""}>${
+            escapeHtml(c)}</option>`).join("")}</select></label>`;
     }
     const bounds = (spec.min == null ? "" : ` min="${spec.min}"`) +
                    (spec.max == null ? "" : ` max="${spec.max}"`);
@@ -11871,26 +12401,27 @@ function thaRenderSource() {
         style="width:120px;margin-left:6px"
         value="${spec.default == null ? "" : escapeHtml(String(spec.default))}"${bounds} /></label>`;
   }).join("");
-  $("tha-cand-warn").innerHTML = "";
-  $("tha-cands").innerHTML = `<div class="empty">Press “Scan the spreads” to run this funnel.</div>`;
+  $("thm-cand-warn").innerHTML = "";
+  $("thm-cands").innerHTML = `<div class="empty">Press “Run the momentum screen” to scan.</div>`;
+  $("thm-context").innerHTML = "";
 }
 
-function thaParams() {
-  const src = thaSource();
+function thmParams() {
+  const src = thmSource();
   const qs = new URLSearchParams();
   if (!src) return qs;
   qs.set("source", src.name);
   for (const [name, spec] of Object.entries(src.params || {})) {
-    const el = $(`tha-p-${name}`);
+    const el = $(`thm-p-${name}`);
     if (!el) continue;
     qs.set(name, spec.kind === "bool" ? String(el.checked) : el.value);
   }
   return qs;
 }
 
-async function thaTriageStatus() {
-  const note = $("tha-triage-note");
-  const btn = $("tha-triage-run");
+async function thmTriageStatus() {
+  const note = $("thm-triage-note");
+  const btn = $("thm-triage-run");
   try {
     const s = await api("/api/theses/triage/status");
     btn.disabled = !s.enabled;
@@ -11901,86 +12432,237 @@ async function thaTriageStatus() {
   }
 }
 
-//: Funnel fields that arrive as fractions of one and read as percentages.
-//: Covers both arbitrage funnels: the share-class premiums and moves, and the
-//: linked-pair recent moves. exposure_pct is already in percent units upstream.
-const THA_PERCENT_COLUMNS = new Set([
-  "premium_now", "premium_typical",
-  "rich_move", "cheap_move", "recent_move", "mover_move",
-]);
+//: Fractions the momentum scanner emits that read better as percentages. FIP
+//: stays a raw signed number on purpose — it is a balance of day counts, and
+//: the book quotes it that way.
+const THM_PERCENT_COLUMNS = new Set(["momentum_12_2", "momentum_rank",
+  "positive_days", "negative_days", "skipped_month"]);
 
-function thaCell(column, value) {
+function thmCell(column, value) {
   if (value == null || value === "") return `<td class="dim"></td>`;
-  // Scales and ranks, not directions: percent-formatted but never signed red/green.
-  if (column === "percentile" || column === "premium_sigma") {
-    return `<td class="num">${fmtPct(value)}</td>`;
-  }
-  if (THA_PERCENT_COLUMNS.has(column)) {
-    return `<td class="num ${cls(value)}">${fmtPct(value, true)}</td>`;
+  if (THM_PERCENT_COLUMNS.has(column)) {
+    return `<td class="num ${cls(value)}">${fmtPct(value)}</td>`;
   }
   return thCell(column, value);
 }
 
-async function thaRunCandidates() {
-  const src = thaSource();
+async function thmRunCandidates() {
+  const src = thmSource();
   if (!src) return;
-  const box = $("tha-cands");
-  box.innerHTML = `<div class="empty">Scanning… the pair funnel reads EDGAR and can take minutes on a cold cache.</div>`;
-  $("tha-cand-warn").innerHTML = "";
+  const box = $("thm-cands");
+  box.innerHTML = `<div class="empty">Downloading the index and measuring each name's 12-2 path… a cold run can take a minute.</div>`;
+  $("thm-cand-warn").innerHTML = "";
+  $("thm-context").innerHTML = "";
   try {
-    // The funnel is a registry command, so it takes the source's params but
-    // not the source name itself.
-    const qs = thaParams();
+    const qs = thmParams();
     qs.delete("source");
     const d = await api(`/api/v1${src.command}?${qs}`);
-    if (d.warnings && d.warnings.length)
-      $("tha-cand-warn").innerHTML = `<div class="explain">${escapeHtml(d.warnings[0])}</div>`;
+    if (d.warnings && d.warnings.length) {
+      $("thm-cand-warn").innerHTML = `<div class="explain">${escapeHtml(d.warnings[0])}</div>`;
+    }
     const rows = d.results || [];
-    if (!rows.length) { box.innerHTML = `<div class="empty">Nothing sits outside its history.</div>`; return; }
-
-    // Columns are whatever this source emitted — the scanner already decided
-    // what is worth showing, so a new funnel needs no table of its own.
+    if (!rows.length) { box.innerHTML = `<div class="empty">Nothing met the gate.</div>`; return; }
+    // Columns are whatever the scanner emitted, so a second momentum funnel
+    // needs no table of its own.
     const cols = Object.keys(rows[0]).filter((c) => c !== "action");
-    box.innerHTML = `<table><thead><tr>` +
-      cols.map((c) => `<th${typeof rows[0][c] === "number" ? ` class="num"` : ""}>${
-        escapeHtml(c.replace(/_/g, " "))}</th>`).join("") +
-      `</tr></thead><tbody>` +
-      rows.map((r) => `<tr class="clickrow" data-sym="${escapeHtml(r.symbol || "")}">` +
-        cols.map((c) => thaCell(c, r[c])).join("") + `</tr>`).join("") +
+    box.innerHTML = `<table><thead><tr>${cols.map((c) =>
+      `<th${typeof rows[0][c] === "number" ? ` class="num"` : ""}>${
+        escapeHtml(c.replace(/_/g, " "))}</th>`).join("")}</tr></thead><tbody>` +
+      rows.map((r, i) => `<tr class="clickrow" data-row="${i}" style="cursor:pointer">${
+        cols.map((c) => thmCell(c, r[c])).join("")}</tr>`).join("") +
       `</tbody></table>`;
     box.querySelectorAll("tr.clickrow").forEach((tr) => {
-      if (!tr.dataset.sym) return;
-      tr.style.cursor = "pointer";
-      tr.onclick = () => openStock(tr.dataset.sym, "thesis-arb");
+      tr.onclick = () => openStock(rows[+tr.dataset.row].symbol, "thesis-momentum");
     });
+    thmRenderContext(d.extra || {});
   } catch (e) {
     box.innerHTML = `<div class="empty">${escapeHtml(e.message)}</div>`;
   }
 }
 
-async function thaTriageRun() {
-  const box = $("tha-triage");
-  const btn = $("tha-triage-run");
+function thmRenderContext(x) {
+  const bits = [];
+  if (x.as_of) bits.push(`as of ${escapeHtml(String(x.as_of))}`);
+  if (x.universe) bits.push(`universe ${escapeHtml(String(x.universe))}`);
+  if (x.measured != null) bits.push(`${x.measured} names measured`);
+  if (x.momentum_leg != null) bits.push(`momentum leg ${x.momentum_leg}`);
+  if (x.smooth_kept != null) bits.push(`smoothest ${x.smooth_kept} kept`);
+  if (x.thin_dropped) bits.push(`${x.thin_dropped} thin listing(s) dropped before the ranking`);
+  if (x.next_rebalance) {
+    bits.push(`the book rebalances at the ends of ${escapeHtml(String(x.rebalance_months || "Feb / May / Aug / Nov"))} — next window ${escapeHtml(String(x.next_rebalance))}`);
+  }
+  $("thm-context").innerHTML = bits.length
+    ? `<div class="hintline" style="margin-top:8px">${bits.join(" · ")}</div>` : "";
+}
+
+//: The equity curves' fixed identity: payload key, label, hue, dash. The
+//: strategy is the headline and keeps the terminal green; the benchmarks are
+//: context and draw dashed in the factor palette.
+const THM_BT_SERIES = [
+  ["strategy", "Quantitative momentum", "#00c805", false],
+  ["universe", "Universe equal-weight", "#5ac8fa", true],
+  ["spy", "SPY", "#e0b400", true],
+];
+
+async function thmRunBacktest() {
+  // The dials the query string reads come from the source's param inputs, so
+  // a click that outruns the registry fetch waits for it instead of no-oping.
+  if (!thmSources) await thmLoadSources();
+  const src = thmSource();
+  const box = $("thm-bt-out");
+  if (!src) {
+    box.innerHTML = `<div class="empty">No momentum idea source is loaded — check the note at the top of the page.</div>`;
+    return;
+  }
+  const btn = $("thm-bt-run");
   btn.disabled = true;
-  box.innerHTML = `<div class="empty">Running the funnel and asking whether each spread has an explanation… one call, but it reads every card.</div>`;
+  box.innerHTML = `<div class="empty">Downloading the index's history and re-running the selection at every rebalance… a cold run can take a couple of minutes.</div>`;
   try {
-    const d = await api(`/api/theses/triage?${thaParams()}`, { method: "POST" });
-    thaRenderTriage(d);
+    const qs = thmParams();
+    ["source", "include_choppy", "limit"].forEach((k) => qs.delete(k));
+    qs.set("years", $("thm-bt-years").value || "5");
+    qs.set("hold_months", ($("thm-bt-hold") || {}).value || "3");
+    qs.set("overlap", String(!!($("thm-bt-overlap") || {}).checked));
+    const driftBox = $("thm-bt-drift");
+    qs.set("drift", String(driftBox ? driftBox.checked : true));
+    qs.set("weighting", ($("thm-bt-weight") || {}).value || "equal");
+    const d = await api(`/api/v1/thesis/quantitative_momentum_backtest?${qs}`);
+    const x = d.extra || {};
+    const s = x.stats || {};
+    const rows = d.results || [];
+    const pct = (v) => (v == null ? "—" : fmtPct(v, true));
+    const chip = (label, st) => (st ? `<span class="panel-note" style="margin-left:0">${label}
+        <span class="mono ${cls(st.total_return || 0)}">${pct(st.total_return)}</span> total ·
+        <span class="mono">${pct(st.cagr)}</span>/yr · vol <span class="mono">${pct(st.vol_annual)}</span>${
+        st.downside_vol != null ? ` (downside <span class="mono">${pct(st.downside_vol)}</span>)` : ""} · max drawdown <span class="mono neg">${pct(st.max_drawdown)}</span></span>` : "");
+    // How rough the ride was, and how much of it was just the market: the
+    // co-movement line reads against SPY, and the episode table names the
+    // worst peak-to-trough stretches. A None from the backend means the
+    // statistic would have been computed from a degenerate series.
+    const risk = x.risk || {};
+    let riskHtml = "";
+    const vs = risk.vs_spy;
+    if (vs) {
+      const riskBits = [];
+      if (vs.beta != null) riskBits.push(`beta to SPY <span class="mono">${vs.beta.toFixed(2)}</span>`);
+      if (vs.correlation != null) riskBits.push(`correlation <span class="mono">${vs.correlation.toFixed(2)}</span>`);
+      if (vs.vol_ratio != null) riskBits.push(`<span class="mono">${vs.vol_ratio.toFixed(2)}×</span> SPY's volatility`);
+      if (vs.tracking_error != null) riskBits.push(`tracking error <span class="mono">${pct(vs.tracking_error)}</span>/yr`);
+      if (vs.active_return_annual != null) riskBits.push(`active return <span class="mono ${cls(vs.active_return_annual)}">${pct(vs.active_return_annual)}</span>/yr`);
+      if (vs.information_ratio != null) riskBits.push(`information ratio <span class="mono">${vs.information_ratio.toFixed(2)}</span>`);
+      if (riskBits.length) riskHtml += `<div class="hintline">Risk vs SPY: ${riskBits.join(" · ")}</div>`;
+    }
+    const dds = risk.worst_drawdowns || [];
+    if (dds.length) {
+      riskHtml +=
+        `<div class="tablewrap" style="margin-top:10px"><table><thead><tr>
+          <th>worst drawdowns — from peak</th><th>trough</th><th class="num">depth</th>
+          <th>recovered</th><th class="num">length</th></tr></thead><tbody>` +
+        dds.map((dd) => `<tr>
+          <td class="mono">${escapeHtml(dd.peak)}</td>
+          <td class="mono">${escapeHtml(dd.trough)}</td>
+          <td class="num neg">${pct(dd.depth)}</td>
+          <td class="mono">${dd.recovered ? escapeHtml(dd.recovered) : `<span class="neg">still under water</span>`}</td>
+          <td class="num">${dd.trading_days} days</td></tr>`).join("") +
+        `</tbody></table></div>`;
+    }
+    // The walk graded against the academy: alpha under CAPM, Fama-French 3
+    // and Carhart 4. The 4-factor row carries UMD — the momentum factor
+    // itself — so a genuine momentum strategy should surrender most of its
+    // CAPM alpha to it. The backend omits the block when the French factor
+    // library could not be fetched; the warning in the payload says so.
+    const fm = x.factor_models;
+    let factorHtml = "";
+    if (fm && fm.models) {
+      const FM_MODELS = [["capm", "CAPM"], ["ff3", "Fama-French 3-factor"], ["carhart4", "Carhart 4-factor"]];
+      const FM_FACTORS = [["mkt_rf", "MKT"], ["smb", "SMB"], ["hml", "HML"], ["umd", "UMD"]];
+      const beta = (m, k) => (m.betas && m.betas[k] != null
+        ? `${m.betas[k].toFixed(2)} <span class="dim">t ${(m.tstats || {})[k] != null ? m.tstats[k].toFixed(1) : "—"}</span>` : "—");
+      factorHtml =
+        `<div class="tablewrap" style="margin-top:10px"><table><thead><tr>
+          <th>factor model</th><th class="num">alpha /yr</th><th class="num">alpha t</th>${
+          FM_FACTORS.map(([, l]) => `<th class="num">β ${l}</th>`).join("")}<th class="num">R²</th></tr></thead><tbody>` +
+        FM_MODELS.map(([key, label]) => {
+          const m = fm.models[key];
+          if (!m || m.error) {
+            return `<tr><td>${label}</td><td colspan="7" class="dim">${escapeHtml((m || {}).error || "unavailable")}</td></tr>`;
+          }
+          return `<tr><td>${label}</td>
+            <td class="num mono ${cls(m.alpha_annual || 0)}">${pct(m.alpha_annual)}</td>
+            <td class="num">${m.alpha_tstat != null ? m.alpha_tstat.toFixed(2) : "—"}</td>
+            ${FM_FACTORS.map(([k]) => `<td class="num mono">${beta(m, k)}</td>`).join("")}
+            <td class="num">${m.r_squared != null ? m.r_squared.toFixed(2) : "—"}</td></tr>`;
+        }).join("") +
+        `</tbody></table></div>` +
+        `<div class="hintline">Daily excess returns regressed on Ken French's published factors, ${
+          escapeHtml(String(fm.from || "?"))} → ${escapeHtml(String(fm.to || "?"))} (${
+          fm.observations ?? "?"} days; factors published through ${
+          escapeHtml(String(fm.factors_published_through || "?"))}). The 4-factor row includes UMD — momentum itself — so alpha surviving <em>that</em> row is the interesting kind.</div>`;
+    }
+    box.innerHTML =
+      `<div class="explain">${escapeHtml((d.warnings || [])[0] || "")}</div>` +
+      `<div class="row" style="gap:18px">${chip("Strategy", s.strategy)}${chip("Universe EW", s.universe)}${chip("SPY", s.spy)}</div>` +
+      `<div class="pg-chartbox"><canvas id="thm-bt-chart"></canvas></div>` +
+      `<div class="hintline">Simulated ${escapeHtml(String(x.simulated_from || "?"))} → ${escapeHtml(String(x.as_of || "?"))} · ${
+        x.rebalances ?? "?"} rebalances · held ${(x.gate || {}).hold_months ?? 3} month(s)${
+        (x.gate || {}).overlap ? " as overlapping monthly tranches" : ""} · ${
+        (x.gate || {}).weighting === "cap" ? "market-cap weighted" : "equal weighted"}${
+        (x.gate || {}).drift === false ? ", reset daily" : ", drifting between rebalances"}${
+        x.cap_gaps ? ` · ${x.cap_gaps} cap gap(s) filled with the median` : ""} · avg ${
+        x.average_holdings ?? "?"} holdings · avg turnover ${
+        x.turnover_mean != null ? Math.round(x.turnover_mean * 100) + "%" : "—"} per rebalance${
+        x.thin_marks ? ` · ${x.thin_marks} rebalance date(s) skipped thin` : ""}</div>` +
+      riskHtml +
+      factorHtml +
+      `<div class="tablewrap" style="margin-top:10px"><table><thead><tr>
+        <th>rebalance</th><th class="num">holdings</th><th class="num">held period</th>
+        <th class="num">universe</th><th class="num">SPY</th><th class="num">turnover</th>
+        <th>smoothest holdings</th></tr></thead><tbody>` +
+      rows.map((r) => `<tr>
+        <td class="mono">${escapeHtml(r.rebalance)}</td>
+        <td class="num">${r.holdings}</td>
+        <td class="num ${cls(r.period_return || 0)}">${pct(r.period_return)}</td>
+        <td class="num ${cls(r.universe_return || 0)}">${pct(r.universe_return)}</td>
+        <td class="num ${cls(r.spy_return || 0)}">${pct(r.spy_return)}</td>
+        <td class="num">${r.turnover != null ? Math.round(r.turnover * 100) + "%" : "—"}</td>
+        <td class="dim">${escapeHtml(r.leaders || "")}</td></tr>`).join("") +
+      `</tbody></table></div>`;
+    const series = x.series || {};
+    if (Array.isArray(series.dates) && series.dates.length) {
+      drawLine("thm-bt-chart", series.dates,
+        THM_BT_SERIES.filter(([key]) => Array.isArray(series[key]))
+          .map(([key, label, color, dash]) => ({ label, color, dash, data: series[key] })),
+        { fitBox: true });
+    }
   } catch (e) {
     box.innerHTML = `<div class="empty">${escapeHtml(e.message)}</div>`;
   }
   btn.disabled = false;
 }
 
-function thaRenderTriage(d) {
-  const box = $("tha-triage");
+async function thmTriageRun() {
+  const box = $("thm-triage");
+  const btn = $("thm-triage-run");
+  btn.disabled = true;
+  box.innerHTML = `<div class="empty">Asking whether each run has a mechanism, or is just the tape selected on itself…</div>`;
+  try {
+    const d = await api(`/api/theses/triage?${thmParams()}`, { method: "POST" });
+    thmRenderTriage(d);
+  } catch (e) {
+    box.innerHTML = `<div class="empty">${escapeHtml(e.message)}</div>`;
+  }
+  btn.disabled = false;
+}
+
+function thmRenderTriage(d) {
+  const box = $("thm-triage");
   const cands = d.candidates || [];
   if (!cands.length) {
     box.innerHTML = `<div class="empty">${escapeHtml(
       d.note || "The model promoted nothing — which is a valid answer.")}</div>`;
     return;
   }
-  const ran = thaSources && thaSources.sources.find((s) => s.name === d.source);
+  const ran = thmSources && thmSources.sources.find((s) => s.name === d.source);
   const srcTag = (leg) => leg.source === "world_knowledge"
     ? `<span class="badge">needs verifying</span>` : `<span class="dim">from the data</span>`;
   box.innerHTML =
@@ -11994,9 +12676,9 @@ function thaRenderTriage(d) {
             c.promote ? "PROMOTED" : "passed over"}</span>
           <span class="${c.direction === "long" ? "pos" : c.direction === "short" ? "neg" : "dim"}"
             style="margin-left:10px">${escapeHtml((c.direction || "neutral").toUpperCase())}</span>
-          <span class="panel-note">confidence ${escapeHtml(c.confidence || "?")} · regime-artifact risk ${
+          <span class="panel-note">confidence ${escapeHtml(c.confidence || "?")} · statistical-artifact risk ${
             escapeHtml(c.calendar_artifact_risk || "?")}</span>
-          ${c.promote ? `<button class="ghost panel-btn" data-tha-dive="${i}">Deep dive → draft thesis</button>` : ""}
+          ${c.promote ? `<button class="ghost panel-btn" data-thm-dive="${i}">Deep dive → draft thesis</button>` : ""}
         </div>
         ${c.claim_sketch ? `<p class="explain">${escapeHtml(c.claim_sketch)}</p>` : ""}
         <p class="explain dim">${escapeHtml(c.reason || "")}</p>
@@ -12011,15 +12693,15 @@ function thaRenderTriage(d) {
                 v.unknown_command ? ` <span class="neg">(not a real command)</span>` : ""} — ${
                 escapeHtml(v.expect || "")}</div>`).join("")}
           </div>`).join("")}
-        <div class="msg" id="tha-dive-msg-${i}"></div>
+        <div class="msg" id="thm-dive-msg-${i}"></div>
       </div>`).join("");
-  box.querySelectorAll("[data-tha-dive]").forEach((btn) => {
-    btn.onclick = () => thaDeepDive(cands[+btn.dataset.thaDive], +btn.dataset.thaDive, btn);
+  box.querySelectorAll("[data-thm-dive]").forEach((btn) => {
+    btn.onclick = () => thmDeepDive(cands[+btn.dataset.thmDive], +btn.dataset.thmDive, btn);
   });
 }
 
-async function thaDeepDive(candidate, i, btn) {
-  const msg = $(`tha-dive-msg-${i}`);
+async function thmDeepDive(candidate, i, btn) {
+  const msg = $(`thm-dive-msg-${i}`);
   btn.disabled = true;
   msg.textContent = "Trying to refute each leg with live data…";
   try {
@@ -12028,16 +12710,16 @@ async function thaDeepDive(candidate, i, btn) {
       body: {
         symbol: candidate.symbol,
         direction: candidate.direction || "neutral",
-        idea_source: candidate.idea_source || (thaSource() && thaSource().name),
+        idea_source: candidate.idea_source || (thmSource() && thmSource().name),
         legs: candidate.legs || [],
       },
     });
     if (d.draft_thesis_id) {
-      msg.innerHTML = `<span class="pos">Draft arbitrage thesis created</span> — ${
+      msg.innerHTML = `<span class="pos">Draft momentum thesis created</span> — ${
         d.evidence_frozen || 0} evidence snapshot(s), ${d.checks_installed || 0} falsifier(s). ` +
         `<button class="linkbtn" data-open-thesis="${d.draft_thesis_id}">Review the draft →</button>`;
-      msg.querySelector("[data-open-thesis]").onclick = () => thaOpenThesis(d.draft_thesis_id);
-      await thaLoadTheses();
+      msg.querySelector("[data-open-thesis]").onclick = () => thmOpenThesis(d.draft_thesis_id);
+      await thmLoadTheses();
     } else {
       msg.innerHTML = `<span class="dim">The model chose not to proceed:</span> ${
         escapeHtml((d.dossier && d.dossier.summary) || "no summary")}`;
@@ -12048,18 +12730,18 @@ async function thaDeepDive(candidate, i, btn) {
   btn.disabled = false;
 }
 
-async function thaLoadTheses() {
-  const box = $("tha-list");
+async function thmLoadTheses() {
+  const box = $("thm-list");
   try {
     const all = await api("/api/theses");
-    const sourceNames = new Set((thaSources && thaSources.sources || []).map((s) => s.name));
+    const sourceNames = new Set((thmSources && thmSources.sources || []).map((s) => s.name));
     const rows = all.filter((t) => sourceNames.has(t.source));
     if (!rows.length) {
-      box.innerHTML = `<div class="empty">No arbitrage theses yet — promote a spread above to create a draft.</div>`;
+      box.innerHTML = `<div class="empty">No momentum theses yet — promote a candidate above to create a draft.</div>`;
       return;
     }
     box.innerHTML = `<table><thead><tr>
-        <th>Title</th><th>Leg</th><th>Direction</th><th>Status</th><th>Review by</th>
+        <th>Title</th><th>Symbol</th><th>Direction</th><th>Status</th><th>Review by</th>
       </tr></thead><tbody>` + rows.map((t) => `
       <tr class="clickrow" data-id="${t.id}" style="cursor:pointer">
         <td>${t.reviewed_at ? "" : `<span class="chip warn">draft</span> `}${escapeHtml(t.title)}</td>
@@ -12070,15 +12752,389 @@ async function thaLoadTheses() {
         <td class="mono dim">${t.review_by ? escapeHtml(String(t.review_by).slice(0, 10)) : "—"}</td>
       </tr>`).join("") + `</tbody></table>`;
     box.querySelectorAll("tr.clickrow").forEach((tr) => {
-      tr.onclick = () => thaOpenThesis(+tr.dataset.id);
+      tr.onclick = () => thmOpenThesis(+tr.dataset.id);
     });
   } catch (e) {
     box.innerHTML = `<div class="empty">${escapeHtml(e.message)}</div>`;
   }
 }
 
-async function thaOpenThesis(id) {
+async function thmOpenThesis(id) {
   document.querySelector('.navbtn[data-view="thesis"]').click();
   await thShowThesis(id);
   $("th-detail").scrollIntoView({ behavior: "smooth" });
 }
+
+//: The dial values as typed values rather than query strings — what a saved
+//: strategy stores, so a re-run months from now replays these exact settings.
+function thmTypedParams() {
+  const src = thmSource();
+  const out = {};
+  if (!src) return out;
+  for (const [name, spec] of Object.entries(src.params || {})) {
+    const el = $(`thm-p-${name}`);
+    if (!el) continue;
+    if (spec.kind === "bool") out[name] = el.checked;
+    else if (spec.kind === "str") out[name] = el.value;
+    else out[name] = Number(el.value);
+  }
+  return out;
+}
+
+// The name entry and every outcome live inline in the panel: window.prompt/
+// alert are unreliable here — Chrome suppresses both for the rest of a tab's
+// life once "prevent additional dialogs" has been ticked, and embedded
+// browsers block them outright — either of which reads as the save button
+// doing nothing at all.
+function thmSaveUi(kind) {
+  const prefix = kind === "backtest" ? "thm-bt-save" : "thm-save";
+  return { row: $(`${prefix}-row`), name: $(`${prefix}-name`),
+           pick: $(`${prefix}-pick`),
+           confirm: $(`${prefix}-confirm`), cancel: $(`${prefix}-cancel`),
+           msg: $(`${prefix}-msg`) };
+}
+
+// Success lands as a link into Current Strategies, opened on the strategy
+// that was just written — a "saved" with no way to see where it went reads
+// as nothing having happened.
+function thmSavedMsg(ui, text, savedId) {
+  ui.msg.className = "msg ok";
+  ui.msg.innerHTML = `${escapeHtml(text)} · <a href="#">open Current Strategies →</a>`;
+  ui.msg.querySelector("a").onclick = (ev) => {
+    ev.preventDefault();
+    thmOpenStrategies(savedId);
+  };
+}
+
+async function thmOpenStrategies(savedId) {
+  document.querySelector('.navbtn[data-view="strategies"]').click();
+  await stgRefresh();
+  if (savedId != null) stgShowDetail(savedId);
+}
+
+async function thmSaveStrategy(kind) {
+  const ui = thmSaveUi(kind);
+  ui.msg.className = "msg";
+  ui.msg.textContent = "";
+  if (!thmSources) await thmLoadSources();
+  const src = thmSource();
+  if (!src) {
+    ui.msg.textContent = "No momentum idea source is loaded — check the note at the top of the page.";
+    return;
+  }
+  const params = thmTypedParams();
+  let path = src.command;
+  if (kind === "backtest") {
+    delete params.include_choppy;
+    delete params.limit;
+    params.years = parseInt($("thm-bt-years").value, 10) || 5;
+    const holdEl = $("thm-bt-hold");
+    params.hold_months = holdEl ? parseInt(holdEl.value, 10) || 3 : 3;
+    const lapEl = $("thm-bt-overlap");
+    params.overlap = lapEl ? lapEl.checked : false;
+    const driftEl = $("thm-bt-drift");
+    params.drift = driftEl ? driftEl.checked : true;
+    params.weighting = ($("thm-bt-weight") || {}).value || "equal";
+    path = "/thesis/quantitative_momentum_backtest";
+  }
+  ui.row.style.display = "";
+  // Strategies already saved for this same command can take the dials in
+  // place of minting a new name; the picker is refreshed on every open so a
+  // strategy saved seconds ago in another tab still shows up.
+  let existing = [];
+  try {
+    existing = (await api("/api/user/saved")).filter((s) => s.command_path === path);
+  } catch { existing = []; }
+  ui.pick.innerHTML = `<option value="">New strategy…</option>` +
+    existing.map((s) => `<option value="${s.id}">${escapeHtml(s.name)}</option>`).join("");
+  const sync = () => {
+    const updating = !!ui.pick.value;
+    ui.name.style.display = updating ? "none" : "";
+    ui.confirm.textContent = updating ? "Update its dials" : "Save to Current Strategies";
+    if (!updating) { ui.name.focus(); ui.name.select(); }
+  };
+  ui.pick.onchange = sync;
+  ui.name.value = `QM ${kind} — ${params.index} ${params.momentum_pct}%/${params.quality_pct}%`;
+  sync();
+  ui.name.onkeydown = (e) => { if (e.key === "Enter") ui.confirm.click(); };
+  ui.cancel.onclick = () => { ui.row.style.display = "none"; ui.msg.textContent = ""; };
+  ui.confirm.onclick = async () => {
+    const chosen = existing.find((s) => String(s.id) === ui.pick.value);
+    const name = chosen ? chosen.name : ui.name.value.trim();
+    if (!name) { ui.name.focus(); return; }
+    ui.confirm.disabled = true;
+    try {
+      if (chosen) {
+        // Only the dials move; the strategy keeps its name, description and
+        // everything filed inside it.
+        await api(`/api/user/saved/${chosen.id}`, { method: "PATCH",
+                                                    body: { parameters: params } });
+        thmSavedMsg(ui, `Updated — “${name}” now runs with these dials`, chosen.id);
+        setStatus(`UPDATED: ${name} → Current Strategies`);
+      } else {
+        const created = await api("/api/user/saved", { method: "POST", body: {
+          name,
+          command_path: path,
+          parameters: params,
+          description: `Saved from Thesis — Momentum (${kind})`,
+        }});
+        thmSavedMsg(ui, `Saved — “${name}” is now in Current Strategies`, created.id);
+        setStatus(`SAVED: ${name} → Current Strategies`);
+      }
+      ui.row.style.display = "none";
+    } catch (e) {
+      // The suggested name is deterministic from the dials, so saving the
+      // same configuration twice collides; offer a numbered suffix instead
+      // of dying silently.
+      if (!chosen && /already saved/i.test(e.message)) {
+        ui.msg.textContent = `You already have a strategy called “${name}” — pick another name, or choose it in the dropdown to update it.`;
+        ui.name.value = `${name} (2)`;
+        ui.name.focus();
+        ui.name.select();
+      } else {
+        ui.msg.textContent = `Could not ${chosen ? "update" : "save"} the ${kind}: ${e.message}`;
+      }
+    }
+    ui.confirm.disabled = false;
+  };
+}
+
+$("thm-run").onclick = thmRunCandidates;
+$("thm-save").onclick = () => thmSaveStrategy("screen");
+$("thm-bt-run").onclick = thmRunBacktest;
+$("thm-bt-save").onclick = () => thmSaveStrategy("backtest");
+$("thm-triage-run").onclick = thmTriageRun;
+$("thm-refresh").onclick = thmLoadTheses;
+
+// ---------- current strategies (saved, re-runnable screens) ----------
+// A thin surface over /api/user/saved: the same objects the SAVED view lists,
+// promoted to a workflow — save from any tab, re-run for fresh rows, add more
+// later. The server owns validation: unknown command paths and undeclared
+// parameters are refused at save time, not at run time. A strategy also
+// opens like a folder: tracked theses file inside it by reference, so what a
+// screen produced stays attached to the screen that produced it.
+let stgRows = [];
+let stgOpenId = null;
+
+async function loadStrategiesView() {
+  stgRefresh();
+}
+
+function stgParamsSummary(params) {
+  const entries = Object.entries(params || {});
+  if (!entries.length) return "defaults";
+  return entries.map(([k, v]) => `${k}=${v}`).join(" · ");
+}
+
+async function stgRefresh() {
+  const box = $("stg-list");
+  try {
+    stgRows = await api("/api/user/saved");
+    if (!stgRows.length) {
+      box.innerHTML = `<div class="empty">Nothing saved yet — press “Save screen as strategy” on Thesis — Momentum, or add one below.</div>`;
+      return;
+    }
+    box.innerHTML = `<table><thead><tr>
+        <th></th><th>Name</th><th>Runs</th><th>Parameters</th>
+        <th class="num">Times run</th><th>Last run</th><th></th>
+      </tr></thead><tbody>` + stgRows.map((r) => `
+      <tr>
+        <td><button class="linkbtn" data-stg-fav="${r.id}" title="favourites sort first">${r.is_favorite ? "★" : "☆"}</button></td>
+        <td>${escapeHtml(r.name)}${r.description ? `<div class="dim" style="font-size:11px">${escapeHtml(r.description)}</div>` : ""}</td>
+        <td class="mono dim">${escapeHtml(r.command_path)}</td>
+        <td class="mono dim" style="max-width:320px;overflow:hidden;text-overflow:ellipsis">${escapeHtml(stgParamsSummary(r.parameters))}</td>
+        <td class="num">${r.run_count || 0}</td>
+        <td class="dim">${r.last_run_at ? timeAgo(r.last_run_at) : "never"}</td>
+        <td><button class="ghost panel-btn" data-stg-run="${r.id}">Run</button>
+            <button class="ghost panel-btn" data-stg-del="${r.id}" title="delete">✕</button></td>
+      </tr>`).join("") + `</tbody></table>`;
+    box.querySelectorAll("[data-stg-run]").forEach((b) => { b.onclick = () => stgRun(+b.dataset.stgRun); });
+    box.querySelectorAll("[data-stg-fav]").forEach((b) => { b.onclick = () => stgToggleFav(+b.dataset.stgFav); });
+    box.querySelectorAll("[data-stg-del]").forEach((b) => { b.onclick = () => stgDelete(+b.dataset.stgDel); });
+    // A strategy row opens like a folder; the buttons keep their own jobs.
+    box.querySelectorAll("tbody tr").forEach((tr, i) => {
+      tr.style.cursor = "pointer";
+      tr.onclick = (ev) => {
+        if (ev.target.closest("button")) return;
+        stgShowDetail(stgRows[i].id);
+      };
+    });
+    if (stgOpenId != null && !stgRows.some((r) => r.id === stgOpenId)) {
+      stgOpenId = null;
+      $("stg-detail-panel").style.display = "none";
+    }
+  } catch (e) {
+    box.innerHTML = `<div class="empty">${escapeHtml(e.message)}</div>`;
+  }
+}
+
+function stgCell(value) {
+  if (value == null || value === "") return `<td class="dim"></td>`;
+  if (typeof value === "number") {
+    return `<td class="num">${value.toLocaleString("en-US", { maximumFractionDigits: 4 })}</td>`;
+  }
+  return `<td>${escapeHtml(String(value))}</td>`;
+}
+
+async function stgRun(id) {
+  const saved = stgRows.find((r) => r.id === id);
+  if (!saved) return;
+  const panel = $("stg-out-panel");
+  panel.style.display = "";
+  $("stg-out-title").textContent = `LAST RUN — ${saved.name.toUpperCase()}`;
+  const box = $("stg-out");
+  box.innerHTML = `<div class="empty">Running ${escapeHtml(saved.name)}… a cold scan or backtest can take a couple of minutes.</div>`;
+  panel.scrollIntoView({ behavior: "smooth", block: "nearest" });
+  try {
+    const d = await api(`/api/user/saved/${id}/run`, { method: "POST" });
+    const rows = d.results || [];
+    let html = `<div class="hintline">${escapeHtml(saved.command_path)} · ${escapeHtml(stgParamsSummary(saved.parameters))}</div>`;
+    if (d.warnings && d.warnings.length) html += `<div class="explain">${escapeHtml(d.warnings[0])}</div>`;
+    if (!rows.length) {
+      html += `<div class="empty">The run returned no rows.</div>`;
+    } else {
+      // Columns are whatever the command emitted — this panel renders any
+      // strategy, so it knows nothing about any particular one's semantics.
+      const cols = Object.keys(rows[0]).filter((c) => c !== "action");
+      html += `<div class="tablewrap"><table><thead><tr>${cols.map((c) =>
+        `<th${typeof rows[0][c] === "number" ? ` class="num"` : ""}>${escapeHtml(c.replace(/_/g, " "))}</th>`).join("")}</tr></thead><tbody>` +
+        rows.map((r) => `<tr>${cols.map((c) => stgCell(r[c])).join("")}</tr>`).join("") +
+        `</tbody></table></div>`;
+    }
+    const scalars = Object.entries(d.extra || {}).filter(([k, v]) =>
+      k !== "gate" && (v == null || ["string", "number", "boolean"].includes(typeof v)));
+    if (scalars.length) {
+      html += `<div class="hintline" style="margin-top:8px">${scalars.map(([k, v]) =>
+        `${escapeHtml(k.replace(/_/g, " "))} ${escapeHtml(String(v))}`).join(" · ")}</div>`;
+    }
+    box.innerHTML = html;
+    stgRefresh();
+  } catch (e) {
+    box.innerHTML = `<div class="empty">${escapeHtml(e.message)}</div>`;
+  }
+}
+
+async function stgShowDetail(id) {
+  const saved = stgRows.find((r) => r.id === id);
+  if (!saved) return;
+  stgOpenId = id;
+  const panel = $("stg-detail-panel");
+  panel.style.display = "";
+  $("stg-detail-title").textContent = `STRATEGY — ${saved.name.toUpperCase()}`;
+  $("stg-items").innerHTML = `<div class="empty">Opening the folder…</div>`;
+  await stgLoadItems();
+  panel.scrollIntoView({ behavior: "smooth", block: "nearest" });
+}
+
+async function stgLoadItems() {
+  if (stgOpenId == null) return;
+  const box = $("stg-items");
+  let items = [];
+  try {
+    items = await api(`/api/user/saved/${stgOpenId}/items`);
+  } catch (e) {
+    box.innerHTML = `<div class="empty">${escapeHtml(e.message)}</div>`;
+    return;
+  }
+  if (!items.length) {
+    box.innerHTML = `<div class="empty">Nothing filed here yet — pick a thesis below.</div>`;
+  } else {
+    box.innerHTML = `<table><thead><tr>
+        <th>Thesis</th><th>Symbols</th><th>Direction</th><th>Status</th><th>Filed</th><th></th>
+      </tr></thead><tbody>` + items.map((it) => `
+      <tr class="clickrow" data-thesis="${it.ref_id}" style="cursor:pointer">
+        <td>${it.reviewed ? "" : `<span class="chip warn">draft</span> `}${escapeHtml(it.title || "?")}</td>
+        <td class="mono">${escapeHtml(it.symbols || "")}</td>
+        <td class="${it.direction === "long" ? "pos" : it.direction === "short" ? "neg" : "dim"}">${escapeHtml(it.direction || "neutral")}</td>
+        <td class="${TH_STATUS[it.status] || "dim"}">${escapeHtml(it.status || "?")}</td>
+        <td class="dim">${it.created_at ? timeAgo(it.created_at) : "—"}</td>
+        <td><button class="ghost panel-btn" data-stg-detach="${it.id}" title="take it out of this folder — the thesis itself is untouched">✕</button></td>
+      </tr>`).join("") + `</tbody></table>`;
+    box.querySelectorAll("[data-stg-detach]").forEach((b) => {
+      b.onclick = (ev) => { ev.stopPropagation(); stgDetach(+b.dataset.stgDetach); };
+    });
+    box.querySelectorAll("tr.clickrow").forEach((tr) => {
+      tr.onclick = (ev) => {
+        if (ev.target.closest("button")) return;
+        thmOpenThesis(+tr.dataset.thesis);
+      };
+    });
+  }
+  // The picker offers only what is not already filed here.
+  try {
+    const all = await api("/api/theses");
+    const filed = new Set(items.map((it) => it.ref_id));
+    const open = all.filter((t) => !filed.has(t.id));
+    const select = $("stg-att-select");
+    select.innerHTML = open.map((t) =>
+      `<option value="${t.id}">${escapeHtml(t.title)}${t.symbols ? ` (${escapeHtml(t.symbols)})` : ""}</option>`).join("");
+    $("stg-att-add").disabled = !open.length;
+    $("stg-att-note").textContent = open.length
+      ? `${open.length} thesis(es) available to file`
+      : (all.length ? "every thesis is already filed here" : "no theses yet — create one on a Thesis tab first");
+  } catch (e) {
+    $("stg-att-note").textContent = e.message;
+  }
+}
+
+async function stgAttach() {
+  if (stgOpenId == null) return;
+  const id = parseInt($("stg-att-select").value, 10);
+  if (!id) return;
+  try {
+    await api(`/api/user/saved/${stgOpenId}/items`, {
+      method: "POST", body: { kind: "thesis", ref_id: id },
+    });
+    stgLoadItems();
+  } catch (e) {
+    $("stg-att-note").textContent = e.message;
+  }
+}
+
+async function stgDetach(itemId) {
+  if (stgOpenId == null) return;
+  try {
+    await api(`/api/user/saved/${stgOpenId}/items/${itemId}`, { method: "DELETE" });
+    stgLoadItems();
+  } catch (e) {
+    $("stg-att-note").textContent = e.message;
+  }
+}
+
+async function stgToggleFav(id) {
+  const saved = stgRows.find((r) => r.id === id);
+  if (!saved) return;
+  try {
+    await api(`/api/user/saved/${id}`, { method: "PATCH", body: { is_favorite: !saved.is_favorite } });
+    stgRefresh();
+  } catch (e) { setStatus(`ERR: ${e.message}`); }
+}
+
+async function stgDelete(id) {
+  const saved = stgRows.find((r) => r.id === id);
+  if (!saved || !confirm(`Delete the strategy "${saved.name}"? Its run history stays.`)) return;
+  try {
+    await api(`/api/user/saved/${id}`, { method: "DELETE" });
+    stgRefresh();
+  } catch (e) { setStatus(`ERR: ${e.message}`); }
+}
+
+$("stg-refresh").onclick = stgRefresh;
+$("stg-att-add").onclick = stgAttach;
+$("stg-add").onclick = async () => {
+  const name = $("stg-new-name").value.trim();
+  const path = $("stg-new-path").value.trim();
+  if (!name || !path) { $("stg-msg").textContent = "A strategy needs a name and a command path."; return; }
+  let params = {};
+  try { params = $("stg-new-params").value.trim() ? JSON.parse($("stg-new-params").value) : {}; }
+  catch { $("stg-msg").textContent = `Parameters must be JSON, e.g. {"index":"sp900","momentum_pct":10}`; return; }
+  try {
+    await api("/api/user/saved", { method: "POST", body: {
+      name, command_path: path, parameters: params,
+      description: $("stg-new-desc").value.trim() || null,
+    }});
+    $("stg-msg").textContent = "";
+    ["stg-new-name", "stg-new-path", "stg-new-params", "stg-new-desc"].forEach((i) => { $(i).value = ""; });
+    stgRefresh();
+  } catch (e) { $("stg-msg").textContent = e.message; }
+};

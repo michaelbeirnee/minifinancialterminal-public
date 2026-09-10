@@ -324,6 +324,26 @@ def insider_activity(symbol: str, days: int = 180,
     )
 
 
+@command("/thesis/watched_funds", providers=("sec",),
+         summary="The 13F watchlist: slug, label and category of every watched fund")
+def watched_funds(provider: Optional[str] = None) -> Result:
+    """The roster behind the watched-fund commands, one row per fund.
+
+    ``slug`` is what /thesis/fund_holdings takes as ``fund`` and what
+    /thesis/notable_holders and /thesis/fund_collective take in ``funds``;
+    ``kind`` is the watchlist category. A pure registry read — no network,
+    no cache — so a UI can build a picker from it on every page load.
+    """
+    from ..thesis import holders
+
+    src = resolve_provider(provider, ("sec",))
+    order = {kind: n for n, kind in enumerate(holders.KINDS)}
+    rows = [{"slug": slug, "fund": meta["label"], "kind": meta["kind"]}
+            for slug, meta in holders.WATCHLIST.items()]
+    rows.sort(key=lambda r: (order[r["kind"]], r["fund"].casefold()))
+    return Result(rows, provider=src, extra={"kinds": list(holders.KINDS)})
+
+
 @command("/thesis/notable_holders", providers=("sec",),
          summary="Which watched funds hold a symbol (13F, filer-side)")
 def notable_holders(symbol: str, funds: Optional[str] = None,
@@ -495,13 +515,39 @@ def fund_collective(funds: Optional[str] = None, kind: Optional[str] = None,
     )
 
 
+def _fund_filer(fund: Optional[str], query: Optional[str]) -> Dict[str, str]:
+    """Resolve a watchlist slug (preferred) or a free-text query to a filer."""
+    from ..thesis import holders
+
+    if fund:
+        slug = str(fund).strip().lower()
+        if slug not in holders.WATCHLIST:
+            raise ValueError("fund must be one of {}".format(
+                ", ".join(sorted(holders.WATCHLIST))))
+        resolved = holders.resolve_filer(holders.WATCHLIST[slug]["query"])
+        if resolved is None:
+            raise EmptyDataError("{} has no 13F filer on EDGAR".format(
+                holders.WATCHLIST[slug]["label"]))
+        return resolved
+    q = str(query or "").strip()
+    if len(q) < 3:
+        raise ValueError(
+            "pass a watchlist fund slug, or a query of at least three characters")
+    resolved = holders.resolve_filer(q)
+    if resolved is None:
+        raise EmptyDataError("No 13F filer matches {!r} on EDGAR".format(q))
+    return resolved
+
+
 @command("/thesis/fund_history", providers=("sec",),
          summary="A 13F filer's book through time: quarter summaries, entries/exits, top-holding history")
-def fund_history(query: str, quarters: int = 8, top: int = 15,
+def fund_history(query: Optional[str] = None, fund: Optional[str] = None,
+                 quarters: int = 8, top: int = 15,
                  provider: Optional[str] = None) -> Result:
     """How one filer's reported book has evolved, quarter by quarter.
 
-    ``query`` resolves against EDGAR's filer register like /thesis/fund_lookup.
+    ``fund`` is a watchlist slug (see /thesis/watched_funds); ``query``
+    free-text resolves against EDGAR's filer register like /thesis/fund_lookup.
     One row per past 13F-HR (newest first): book size, entries and exits vs
     the prior quarter (compared on CUSIP issuer codes, so class switches are
     not exits), and the top holding. ``extra.top_positions`` follows the
@@ -513,12 +559,7 @@ def fund_history(query: str, quarters: int = 8, top: int = 15,
     from ..thesis import holders
 
     src = resolve_provider(provider, ("sec",))
-    q = str(query).strip()
-    if len(q) < 3:
-        raise ValueError("query needs at least three characters to resolve a filer")
-    resolved = holders.resolve_filer(q)
-    if resolved is None:
-        raise EmptyDataError("No 13F filer matches {!r} on EDGAR".format(q))
+    resolved = _fund_filer(fund, query)
     books, newly, available = holders.history_13f(
         resolved["cik"], resolved["name"], quarters=quarters)
     table = holders.history_table(books, top=max(1, min(int(top), 50)))
@@ -530,12 +571,109 @@ def fund_history(query: str, quarters: int = 8, top: int = 15,
             "only. Entry/exit counts compare consecutive originals; positions "
             "revealed later in 13F-HR/A amendments are invisible here.",
         ],
-        extra={"query": q, "filer": resolved["name"], "cik": resolved["cik"],
+        extra={"query": query, "filer": resolved["name"], "cik": resolved["cik"],
                "quarters_available": available,
                "newly_recorded": newly,
                "recorded_in": "raw_observations/" + holders.RECORD_SOURCE,
                "periods": table["periods"],
                "top_positions": table["matrix"]},
+    )
+
+
+@command("/thesis/fund_changes", providers=("sec",),
+         summary="A filer's holdings changes, quarter over quarter: entries, exits, adds, trims")
+def fund_changes(fund: Optional[str] = None, query: Optional[str] = None,
+                 quarters: int = 4, top: int = 15,
+                 provider: Optional[str] = None) -> Result:
+    """What one filer actually traded between consecutive 13Fs.
+
+    ``fund`` is a watchlist slug (see /thesis/watched_funds); ``query``
+    free-text resolves any EDGAR filer instead. Each row is one issuer whose
+    *share count* changed between two consecutive filings — entered, exited,
+    added or trimmed — so a position that merely repriced emits nothing.
+    ``quarters`` transitions are reported, newest first, the ``top`` largest
+    moves of each; issuer classes aggregate on CUSIP codes so a class switch
+    is a size change, not an exit. Books come from the local record when
+    present (the automatic fund sweep keeps the watchlist current) and from
+    EDGAR otherwise, and every EDGAR read is recorded."""
+    from ..thesis import holders
+
+    src = resolve_provider(provider, ("sec",))
+    quarters = max(1, min(int(quarters), 12))
+    top = max(1, min(int(top), 100))
+    resolved = _fund_filer(fund, query)
+    books, newly, available = holders.history_13f(
+        resolved["cik"], resolved["name"], quarters=quarters + 1)
+    rows: List[Dict[str, Any]] = []
+    transitions: List[Dict[str, Any]] = []
+    for prev, curr in zip(books, books[1:]):
+        moves = holders.diff_books(prev, curr)
+        transitions.append({
+            "period_from": prev.get("period"), "period_to": curr.get("period"),
+            "filed": curr.get("filed"), "changes": len(moves),
+            "shown": min(len(moves), top),
+        })
+        for move in moves[:top]:
+            rows.append({"period_to": curr.get("period"),
+                         "period_from": prev.get("period"), **move})
+    rows.reverse()          # newest transition first, like a filing feed
+    transitions.reverse()
+    return Result(
+        rows,
+        provider=src,
+        warnings=[
+            "Changes compare lagged quarterly snapshots of long US-listed "
+            "positions only — intra-quarter round trips are invisible, and a "
+            "share count that merely repriced emits no row. Originals only; "
+            "13F-HR/A amendments are not folded in.",
+        ],
+        extra={"fund": (holders.WATCHLIST[str(fund).strip().lower()]["label"]
+                        if fund else None),
+               "filer": resolved["name"], "cik": resolved["cik"],
+               "transitions": transitions,
+               "quarters_available": available,
+               "newly_recorded": newly},
+    )
+
+
+@command("/thesis/fund_sweep", providers=("sec",),
+         summary="Check every watched fund for a newly filed 13F and record it")
+def fund_sweep(status_only: bool = False,
+               provider: Optional[str] = None) -> Result:
+    """One pass of the automatic 13F capture, on demand.
+
+    Checks each watched fund's EDGAR submissions index and records any 13F
+    not yet in the local store — the same pass the background clock runs
+    every ``fund_sweep_interval_hours``. ``status_only`` skips the network
+    entirely and reports the clock's configuration plus the last completed
+    pass, whoever triggered it. Rows report one fund each: ``recorded``
+    means a new filing was captured just now, ``current`` that the newest
+    filing was already on record."""
+    from ..config import settings
+    from ..thesis import fund_watch
+
+    src = resolve_provider(provider, ("sec",))
+    interval = float(settings.fund_sweep_interval_hours)
+    if status_only:
+        last = fund_watch.last_sweep()
+        rows = [r for r in (last or {}).get("rows", [])
+                if r.get("status") not in ("current",)]
+        return Result(rows, provider=src, extra={
+            "enabled": interval > 0, "interval_hours": interval,
+            "last_run": (last or {}).get("ran_at"),
+            "last_trigger": (last or {}).get("trigger"),
+            "last_recorded": (last or {}).get("recorded"),
+            "last_errors": (last or {}).get("errors"),
+        })
+    result = fund_watch.sweep_watched("manual")
+    if result.get("status") != "completed":
+        raise EmptyDataError(result.get("note") or "The sweep did not run")
+    return Result(
+        result["rows"],
+        provider=src,
+        extra={"enabled": interval > 0, "interval_hours": interval,
+               "ran_at": result["ran_at"], "checked": result["checked"],
+               "recorded": result["recorded"], "errors": result["errors"]},
     )
 
 

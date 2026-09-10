@@ -25,6 +25,13 @@ env/
 data_cache/
 reports_out/
 
+# Jupyter (the Notebook tab)
+.ipynb_checkpoints/
+
+# The Library tab's saved research files (past-test snapshots, scratch
+# scripts) are personal artifacts, not part of the app.
+library/
+
 # OS / editor
 .DS_Store
 .idea/

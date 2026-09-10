@@ -753,3 +753,188 @@ def test_factor_regressions_builds_from_the_panel_and_drops_thin_listings(monkey
     # The drifter owns the largest residual once the style factors are stripped.
     assert max(regressed, key=lambda sym: regressed[sym]["alpha_annual"]) == "WIN"
     assert regressed["WIN"]["alpha_annual"] > 0
+
+
+# --------------------------------------------------------------------------- #
+# Value spread
+# --------------------------------------------------------------------------- #
+def _spread_universe():
+    """24 names whose multiples are their own index: V0 is cheapest, V23 richest.
+
+    Book, trailing EPS and forward EPS are all set so every multiple of name i
+    is strictly below every multiple of name i+1 — the sort is unambiguous on
+    each measure, so what the build does with it is the only thing under test.
+    """
+    rows = []
+    for i in range(24):
+        rows.append({
+            "symbol": "V{}".format(i),
+            "longName": "Issuer {}".format(i),
+            "regularMarketPrice": 100.0,
+            "bookValue": 100.0 / (1 + i),          # P/B = 1 + i
+            "epsTrailingTwelveMonths": 100.0 / (2 + i),   # P/E = 2 + i
+            "epsForward": 100.0 / (3 + i),         # forward P/E = 3 + i
+            "marketCap": (100 - i) * 1_000_000_000,
+            "fiftyTwoWeekChangePercent": float(i),
+        })
+    return rows
+
+
+def _fake_spread_inputs(monkeypatch, rows, panel, sectors=None):
+    from backend.extensions import screener
+
+    _fake_screen(monkeypatch, pd.DataFrame(rows))
+    monkeypatch.setattr(screener, "_listed_lookup", lambda: (
+        {sym: {"sector": sec} for sym, sec in (sectors or {}).items()}, []))
+    monkeypatch.setattr(screener, "_close_panel_bulk",
+                        lambda symbols, start: panel[sorted(
+                            s for s in symbols if s in panel.columns)])
+
+
+def test_value_spread_build_reconstructs_the_sort_from_prices(monkeypatch):
+    rows = _spread_universe()
+    # A second share class of the cheapest issuer, and a listing with one
+    # usable measure: the first must collapse into one row, the second must
+    # be counted out rather than ranked on a single multiple.
+    rows.append({**rows[0], "symbol": "V0-B",
+                 "longName": "Issuer 0 (Class B)"})
+    rows.append({"symbol": "THIN", "longName": "Thin plc",
+                 "regularMarketPrice": 50.0, "bookValue": 10.0,
+                 "epsTrailingTwelveMonths": -3.0, "epsForward": None,
+                 "marketCap": 5_000_000_000})
+
+    dates = pd.bdate_range("2025-06-02", periods=200)
+    prices = {}
+    for i in range(24):
+        path = pd.Series(100.0, index=dates)
+        if i >= 16:
+            # The expensive third re-rates upward through the second half, so
+            # the spread must end at its own maximum.
+            path.iloc[100:] = 100.0 + pd.RangeIndex(100).to_series(
+                index=dates[100:]) * 1.0
+        prices["V{}".format(i)] = path
+    panel = pd.DataFrame(prices, index=dates)
+
+    _fake_spread_inputs(monkeypatch, rows, panel)
+
+    built = candidates._value_spread_build.__wrapped__(
+        200, 2.0, 400, 30.0, False)
+
+    # The class-B line and the one-measure listing never reach the universe.
+    assert built["universe_count"] == 24
+    assert built["dropped_thin"] == 1
+    assert built["as_of"] == str(dates[-1].date())
+
+    # Ends of the sort: V0 is the cheapest name, V23 the richest.
+    assert built["names"]["V0"]["rank"] == 1.0
+    assert built["names"]["V23"]["rank"] == pytest.approx(1 / 24, abs=1e-4)
+    assert built["names"]["V0"]["pb"] == pytest.approx(1.0)
+    assert built["names"]["V23"]["pe"] == pytest.approx(25.0)
+
+    # 30% legs over 24 names is 8 a side, and the leg medians must sit where
+    # the construction put them.
+    legs = built["legs"]
+    assert legs["cheap"]["count"] == 8 and legs["expensive"]["count"] == 8
+    assert legs["expensive"]["median_pb"] > legs["cheap"]["median_pb"]
+    assert legs["cheap"]["largest"][0] == "Issuer 0"
+
+    # The composite is the geometric mean of the per-measure spreads.
+    now = built["now"]
+    assert now["composite"] == pytest.approx(
+        (now["pb"] * now["pe"] * now["fpe"]) ** (1 / 3), rel=1e-3)
+
+    # The expensive leg doubled while the cheap leg stood still, so the last
+    # reading is the widest of the reconstruction.
+    assert built["percentile"] == 1.0
+    assert built["zscore"] > 0
+    series = built["series"]
+    assert series["dates"][-1] == built["as_of"]
+    assert series["composite"][-1] > series["composite"][0]
+    assert all(len(series[key]) == len(series["dates"])
+               for key in ("pb", "pe", "fpe", "composite"))
+
+
+def test_value_spread_ranks_within_sectors_only_where_they_are_wide_enough():
+    dates = pd.bdate_range("2026-01-05", periods=3)
+    # Five banks at low multiples, five softwares at high ones, one lone name.
+    frame = pd.DataFrame(
+        {**{"B{}".format(i): 1.0 + i for i in range(5)},
+         **{"S{}".format(i): 10.0 + i for i in range(5)},
+         "LONE": 6.0},
+        index=dates)
+    sectors = {**{"B{}".format(i): "Banks" for i in range(5)},
+               **{"S{}".format(i): "Software" for i in range(5)},
+               "LONE": "Utilities"}
+
+    ranks = candidates._value_rank_frame(frame, sectors, sector_neutral=True)
+
+    # The dearest bank and the dearest software both rank 1/5 within their
+    # sector — the whole point of the adjustment — while the lone utility
+    # keeps its whole-universe percentile instead of a rank among itself.
+    assert ranks.loc[dates[0], "B4"] == pytest.approx(0.2)
+    assert ranks.loc[dates[0], "S4"] == pytest.approx(0.2)
+    assert ranks.loc[dates[0], "B0"] == 1.0 and ranks.loc[dates[0], "S0"] == 1.0
+    assert ranks.loc[dates[0], "LONE"] == pytest.approx(6 / 11)
+
+    flat = candidates._value_rank_frame(frame, sectors, sector_neutral=False)
+    assert flat.loc[dates[0], "S4"] == pytest.approx(1 / 11)
+
+
+def test_value_spread_emits_both_legs_and_records(monkeypatch):
+    def name(rank, sector="Tech"):
+        return {"issuer": "Co {}".format(rank), "sector": sector,
+                "rank": rank, "market_cap": 10_000_000_000,
+                "pb": 3.0, "pe": 15.0, "fpe": 12.0, "one_year_change": 0.1}
+
+    built = {
+        "as_of": "2026-08-19",
+        "universe_count": 6, "screened": 8, "dropped_thin": 1,
+        "thin_history": 1,
+        "series": {"dates": ["2026-08-19"], "pb": [4.0], "pe": [2.0],
+                   "fpe": [2.0], "composite": [2.52]},
+        "now": {"pb": 4.0, "pe": 2.0, "fpe": 2.0, "composite": 2.52},
+        "percentile": 0.91, "zscore": 1.4, "series_mean": 2.1,
+        "sector_neutral": True, "breakpoint_pct": 30.0,
+        "coverage": {"pb": 6, "pe": 6, "fpe": 6},
+        "legs": {"cheap": {"count": 2}, "expensive": {"count": 2}},
+        "names": {"CHEAPEST": name(1.0), "CHEAP": name(0.9),
+                  "MID": name(0.55), "MID2": name(0.45),
+                  "RICH": name(0.1), "RICHEST": name(0.0)},
+    }
+    monkeypatch.setattr(candidates, "_value_spread_build",
+                        lambda *args: built)
+    _fake_profiles(monkeypatch, {
+        "CHEAPEST": {"revenueGrowth": 0.05, "earningsGrowth": -0.10}})
+    memory = _capture_memory(monkeypatch)
+
+    result = candidates.value_spread(limit=4)
+    rows = result.data
+
+    # Two a side, deepest extremes first, and the middle never surfaces.
+    assert [(row["symbol"], row["family"]) for row in rows] == [
+        ("CHEAPEST", "cheap_leg"), ("RICHEST", "expensive_leg"),
+        ("CHEAP", "cheap_leg"), ("RICH", "expensive_leg")]
+    assert rows[0]["score"] == 1.0 and rows[2]["score"] == pytest.approx(0.8)
+
+    # Every card carries the cross-section's one number, and the profile
+    # filled the growth context the screen payload cannot supply.
+    assert all(row["spread_composite"] == 2.52 for row in rows)
+    assert all(row["spread_percentile"] == 0.91 for row in rows)
+    assert rows[0]["revenue_growth"] == 0.05
+    assert rows[0]["eps_growth"] == -0.10
+
+    assert result.extra["value_spread"]["legs"]["cheap"]["count"] == 2
+    assert result.extra["value_spread"]["percentile"] == 0.91
+    assert memory["family"] == sources.VALUE_SPREAD
+    assert memory["rows"][0]["known_on"] == result.extra["as_of"] == "2026-08-19"
+
+
+def test_value_spread_refuses_a_universe_too_small_to_split(monkeypatch):
+    from backend.core.errors import EmptyDataError
+
+    rows = _spread_universe()[:6]
+    _fake_spread_inputs(monkeypatch, rows,
+                        pd.DataFrame(index=pd.bdate_range("2026-01-05", periods=2)))
+
+    with pytest.raises(EmptyDataError):
+        candidates._value_spread_build.__wrapped__(200, 2.0, 400, 30.0, True)

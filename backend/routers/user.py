@@ -24,6 +24,8 @@ from ..models import (
     CommandRun,
     SavedCommand,
     SavedResult,
+    StrategyItem,
+    Thesis,
     User,
     UserSetting,
     Watchlist,
@@ -45,6 +47,7 @@ from ..schemas import (
     SavedResultOut,
     SettingIn,
     SettingOut,
+    StrategyItemCreate,
     WatchlistCreate,
     WatchlistItemIn,
     WatchlistItemOut,
@@ -205,7 +208,28 @@ def update_saved(
     db: Session = Depends(get_db),
 ) -> SavedCommand:
     saved = _owned_saved(db, current.id, saved_id)
-    for field, value in payload.model_dump(exclude_unset=True).items():
+    changes = payload.model_dump(exclude_unset=True)
+    # The create-time promise — a stored strategy re-runs cleanly months from
+    # now — has to survive edits too, so the effective path and parameters
+    # after this patch go through the same registry validation as create.
+    if "command_path" in changes or "parameters" in changes:
+        try:
+            spec = get_spec(changes.get("command_path", saved.command_path))
+        except MFTError as exc:
+            raise HTTPException(status_code=400, detail=str(exc))
+        accepted = {p["name"] for p in spec.parameters}
+        unknown = set(changes.get("parameters", saved.parameters or {})) - accepted
+        if unknown:
+            raise HTTPException(
+                status_code=400,
+                detail="{} does not accept: {}".format(spec.path, ", ".join(sorted(unknown))),
+            )
+        if "command_path" in changes:
+            changes["command_path"] = spec.path
+    if changes.get("name") and changes["name"] != saved.name:
+        if _saved_by_name(db, current.id, changes["name"]):
+            raise HTTPException(status_code=400, detail="You already saved something called that")
+    for field, value in changes.items():
         setattr(saved, field, value)
     db.commit()
     db.refresh(saved)
@@ -216,7 +240,12 @@ def update_saved(
 def delete_saved(
     saved_id: int, current: User = Depends(get_current_user), db: Session = Depends(get_db)
 ) -> None:
-    db.delete(_owned_saved(db, current.id, saved_id))
+    saved = _owned_saved(db, current.id, saved_id)
+    # SQLite does not enforce the FK cascade, so the folder's contents go
+    # with the folder explicitly. The theses themselves are untouched —
+    # filing is a reference, never ownership.
+    db.query(StrategyItem).filter(StrategyItem.saved_command_id == saved.id).delete()
+    db.delete(saved)
     db.commit()
 
 
@@ -247,6 +276,122 @@ def run_saved(
     payload = result.to_dict()
     payload["saved_command"] = {"id": saved.id, "name": saved.name, "path": saved.command_path}
     return payload
+
+
+# --------------------------------------------------------------------------- #
+# Strategy items — what a saved strategy has filed inside it
+# --------------------------------------------------------------------------- #
+def _strategy_item_row(item: StrategyItem, thesis: Optional[Thesis]) -> Dict[str, Any]:
+    """One filed object with its referent resolved live, never copied.
+
+    A thesis that has since been deleted keeps its slot with a tombstone
+    title: silently dropping it would make the folder lie about what was
+    filed there.
+    """
+    row: Dict[str, Any] = {
+        "id": item.id, "kind": item.kind, "ref_id": item.ref_id,
+        "note": item.note, "created_at": item.created_at,
+    }
+    if item.kind == "thesis":
+        if thesis is not None:
+            row.update({
+                "title": thesis.title, "symbols": thesis.symbols,
+                "direction": thesis.direction, "status": thesis.status,
+                "reviewed": thesis.reviewed_at is not None,
+            })
+        else:
+            row.update({"title": "(deleted thesis)", "symbols": "",
+                        "direction": "neutral", "status": "gone",
+                        "reviewed": False})
+    return row
+
+
+@router.get("/saved/{saved_id}/items")
+def list_strategy_items(
+    saved_id: int,
+    current: User = Depends(get_current_user),
+    db: Session = Depends(get_db),
+) -> List[Dict[str, Any]]:
+    saved = _owned_saved(db, current.id, saved_id)
+    items = (
+        db.query(StrategyItem)
+        .filter(StrategyItem.saved_command_id == saved.id)
+        .order_by(StrategyItem.created_at.desc())
+        .all()
+    )
+    thesis_ids = [item.ref_id for item in items if item.kind == "thesis"]
+    theses = {
+        thesis.id: thesis
+        for thesis in db.query(Thesis)
+        .filter(Thesis.user_id == current.id, Thesis.id.in_(thesis_ids))
+        .all()
+    } if thesis_ids else {}
+    return [_strategy_item_row(item, theses.get(item.ref_id)) for item in items]
+
+
+@router.post("/saved/{saved_id}/items", status_code=status.HTTP_201_CREATED)
+def attach_strategy_item(
+    saved_id: int,
+    payload: StrategyItemCreate,
+    current: User = Depends(get_current_user),
+    db: Session = Depends(get_db),
+) -> Dict[str, Any]:
+    saved = _owned_saved(db, current.id, saved_id)
+    if payload.kind != "thesis":
+        raise HTTPException(
+            status_code=400,
+            detail="Only theses can be filed in a strategy so far",
+        )
+    thesis = (
+        db.query(Thesis)
+        .filter(Thesis.id == payload.ref_id, Thesis.user_id == current.id)
+        .first()
+    )
+    if thesis is None:
+        raise HTTPException(status_code=404, detail="Thesis not found")
+    already = (
+        db.query(StrategyItem)
+        .filter(
+            StrategyItem.saved_command_id == saved.id,
+            StrategyItem.kind == payload.kind,
+            StrategyItem.ref_id == payload.ref_id,
+        )
+        .first()
+    )
+    if already is not None:
+        raise HTTPException(
+            status_code=400, detail="That thesis is already filed in this strategy"
+        )
+    item = StrategyItem(
+        user_id=current.id,
+        saved_command_id=saved.id,
+        kind=payload.kind,
+        ref_id=payload.ref_id,
+        note=payload.note,
+    )
+    db.add(item)
+    db.commit()
+    db.refresh(item)
+    return _strategy_item_row(item, thesis)
+
+
+@router.delete("/saved/{saved_id}/items/{item_id}", status_code=status.HTTP_204_NO_CONTENT)
+def detach_strategy_item(
+    saved_id: int,
+    item_id: int,
+    current: User = Depends(get_current_user),
+    db: Session = Depends(get_db),
+) -> None:
+    saved = _owned_saved(db, current.id, saved_id)
+    item = (
+        db.query(StrategyItem)
+        .filter(StrategyItem.id == item_id, StrategyItem.saved_command_id == saved.id)
+        .first()
+    )
+    if item is None:
+        raise HTTPException(status_code=404, detail="Nothing filed under that id")
+    db.delete(item)
+    db.commit()
 
 
 # --------------------------------------------------------------------------- #

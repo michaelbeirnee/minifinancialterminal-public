@@ -42,9 +42,11 @@ MODULES: List[str] = [
     "thesis_candidates",
     "thesis_propagation",
     "thesis_pairs",
+    "thesis_momentum",
     "arbitrage",
     "thesis_signals",
     "flagged",
+    "altdata",
 ]
 
 _loaded = False

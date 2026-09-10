@@ -58,6 +58,7 @@
           <button class="navbtn" data-view="news">News</button>
           <button class="navbtn" data-view="calendar">Calendar</button>
           <button class="navbtn" data-view="sentiment">Sentiment</button>
+          <button class="navbtn" data-href="/altdata">Alt Data ↗</button>
           <button class="navbtn" data-view="volatility">Volatility</button>
         </div>
       </div>
@@ -65,10 +66,12 @@
         <div class="nav-group-label">IDEAS</div>
         <div class="nav-items">
           <button class="navbtn" data-view="screener">Screener</button>
+          <button class="navbtn" data-view="strategies">Current Strategies</button>
           <button class="navbtn" data-view="thesis">Thesis — Stocks</button>
           <button class="navbtn" data-view="thesis-sectors">Thesis — Sectors</button>
           <button class="navbtn" data-view="thesis-factors">Thesis — Factors</button>
-          <button class="navbtn" data-view="thesis-arb">Thesis — Arbitrage</button>
+          <button class="navbtn" data-view="thesis-momentum">Thesis — Momentum</button>
+          <button class="navbtn" data-href="/arbitrage">Arbitrage ↗</button>
           <button class="navbtn" data-view="flagged">Flagged</button>
           <button class="navbtn" data-view="factors">Insights</button>
           <button class="navbtn" data-view="hedgefunds">Hedge Fund Viewer</button>
@@ -81,6 +84,8 @@
           <button class="navbtn" data-view="modeling">Modeling</button>
           <button class="navbtn" data-view="backtest">Test a strategy</button>
           <button class="navbtn" data-view="playground">Playground</button>
+          <button class="navbtn" data-view="notebook">Notebook</button>
+          <button class="navbtn" data-view="vscode">VS Code</button>
           <button class="navbtn" data-view="history">Past tests</button>
           <button class="navbtn" data-view="data">Data</button>
         </div>
@@ -91,6 +96,7 @@
           <button class="navbtn" data-view="portfolio">Portfolio</button>
           <button class="navbtn" data-view="trading">Paper trading</button>
           <button class="navbtn" data-view="saved">Saved</button>
+          <button class="navbtn" data-view="library">Library</button>
           <button class="navbtn" data-view="workspace">Workspace</button>
         </div>
       </div>
@@ -529,6 +535,10 @@
             </div>
 
             <div class="advrail">
+              <div class="panel">
+                <div class="panel-h">ORDER BOOK <span id="st-l2-note" class="panel-note">Level 2 · Nasdaq TotalView · Robinhood Gold</span></div>
+                <div id="st-l2"><div class="empty">Loading…</div></div>
+              </div>
               <div class="panel">
                 <div class="panel-h">RISK &amp; RETURN <span id="st-risk-note" class="panel-note"></span></div>
                 <div id="st-risk" class="kvrows"><div class="empty">Loading…</div></div>
@@ -1310,7 +1320,9 @@
           same universe, and queue the names whose returns the factors cannot explain. Residual
           alpha is a statistical leftover, never a recommendation — at the default gate a large
           universe clears several names by chance alone, and the loadings on each row show how
-          much of the run was style rather than story.</p>
+          much of the run was style rather than story. The value-spread funnel reads the same
+          kind of cross-section Asness's way instead: how many times the expensive tercile's
+          multiples the market pays over the cheap tercile's, measured against its own history.</p>
 
         <div class="panel">
           <div class="panel-h">FACTOR CANDIDATES
@@ -1333,6 +1345,18 @@
           <div class="pg-chartbox"><canvas id="thf-factor-chart"></canvas></div>
           <div class="row" id="thf-factor-means" style="gap:18px;margin-top:12px"></div>
           <div id="thf-factor-corr" class="tablewrap" style="max-width:420px"></div>
+        </div>
+
+        <div class="panel" id="thf-spread-panel" style="display:none">
+          <div class="panel-h">THE VALUE SPREAD ITSELF
+            <span class="panel-note">expensive tercile’s median multiple over the cheap tercile’s, daily — prices move, today’s fundamentals and membership are held fixed</span>
+          </div>
+          <div id="thf-spread-now" class="row" style="gap:18px"></div>
+          <div class="pg-chartbox"><canvas id="thf-spread-chart"></canvas></div>
+          <div id="thf-spread-legs" class="tablewrap" style="max-width:720px;margin-top:12px"></div>
+          <p class="hintline">Asness’s reading discipline: a wide spread argues the value factor itself is cheap,
+            it has stayed wide for years at a time, and acting on it is his “venial sin” — small tilts, never
+            conviction. The percentile above compares against this short reconstruction, not AQR’s fifty-year series.</p>
         </div>
 
         <div class="panel" id="thf-profile" style="display:none">
@@ -1365,51 +1389,181 @@
         </div>
       </section>
 
-      <!-- Arbitrage thesis generation -->
-      <section id="view-thesis-arb" class="view">
-        <h1>Thesis Generation — Arbitrage</h1>
-        <p class="lede">Relative-value spreads with a stated reason to exist — two share classes
-          of one issuer, or two companies whose relationship is disclosed in an SEC filing —
-          measured against their own history. Nothing here is risk-free arbitrage: no mechanism
-          forces any of these spreads closed, so a dislocation is a queue of spreads to explain,
-          never a convergence trade.</p>
+      <!-- Quantitative-momentum thesis generation -->
+      <section id="view-thesis-momentum" class="view">
+        <h1>Thesis Generation — Momentum</h1>
+        <p class="lede">Gray &amp; Vogel's <em>Quantitative Momentum</em> construction, restated as a
+          funnel: rank an index on generic momentum — the return from twelve months back to one
+          month back, the most recent month excluded because it tends to reverse — keep the top
+          decile, then re-rank on how the return was earned. The frog-in-the-pan measure prefers
+          many small up days over a few jumps: continuous information diffuses slowly and
+          underreaction persists, discrete jumps get repriced at once. All the evidence behind
+          it is portfolio-level and historical — a row is a candidate to investigate, never a
+          buy signal.</p>
 
         <div class="panel">
-          <div class="panel-h">SPREAD CANDIDATES
-            <span id="tha-cand-note" class="panel-note">loading arbitrage idea sources…</span>
+          <div class="panel-h">MOMENTUM CANDIDATES
+            <span id="thm-cand-note" class="panel-note">loading momentum idea sources…</span>
           </div>
           <div class="row">
-            <select id="tha-source"></select>
-            <button id="tha-run" class="primary">Scan the spreads</button>
+            <select id="thm-source"></select>
+            <button id="thm-run" class="primary">Run the momentum screen</button>
+            <button id="thm-save" class="ghost" title="Store the command and these exact dials on your account as a named, re-runnable strategy">Save screen as strategy</button>
           </div>
-          <div class="row" id="tha-params"></div>
-          <div id="tha-cand-warn"></div>
-          <div id="tha-cands" class="tablewrap"><div class="empty">Choose an arbitrage idea source,
-            then press “Scan the spreads”. The share-class scan is quick; the disclosed-link pair
-            funnel reads EDGAR and can take minutes on a cold cache.</div></div>
+          <div class="row" id="thm-save-row" style="display:none">
+            <select id="thm-save-pick" class="mono" title="Save these dials as a new strategy, or land them on one you already saved"></select>
+            <input type="text" id="thm-save-name" class="mono" style="min-width:320px" />
+            <button id="thm-save-confirm" class="primary">Save to Current Strategies</button>
+            <button id="thm-save-cancel" class="ghost">Cancel</button>
+          </div>
+          <div class="msg" id="thm-save-msg"></div>
+          <div class="row" id="thm-params"></div>
+          <div id="thm-cand-warn"></div>
+          <div id="thm-cands" class="tablewrap"><div class="empty">Choose a momentum idea source, then press “Run the momentum screen”.</div></div>
+          <div id="thm-context"></div>
         </div>
 
         <div class="panel">
-          <div class="panel-h">AI TRIAGE — DISLOCATION OR REGIME CHANGE?
-            <span class="panel-note">one model call over the candidates · must say why the spread moved and what would show it re-rated for good</span>
+          <div class="panel-h">BACKTEST — THE STRATEGY, WALKED FORWARD
+            <span class="panel-note">selection recomputed at each rebalance month-end from prices up to that day only, held equal weight for the chosen months — a 3-month hold lands on the book's Feb / May / Aug / Nov calendar</span>
           </div>
           <div class="row">
-            <button id="tha-triage-run" class="primary" disabled>Triage the candidates</button>
-            <span id="tha-triage-note" class="panel-note" style="margin-left:0">checking availability…</span>
+            <label class="panel-note" style="margin-left:0" title="Calendar years of prices to reconstruct. The first year feeds the first selection's lookback.">years
+              <input type="number" id="thm-bt-years" class="mono" style="width:80px;margin-left:6px" value="5" min="2" max="10" /></label>
+            <label class="panel-note" style="margin-left:0" title="Months each selection is held before the portfolio is remade. 3, stepped from the November anchor, reproduces the book's quarterly rebalance.">hold (months)
+              <input type="number" id="thm-bt-hold" class="mono" style="width:80px;margin-left:6px" value="3" min="1" max="12" /></label>
+            <label class="panel-note" style="margin-left:0" title="Jegadeesh–Titman overlapping portfolios: a new tranche forms every month-end and is held the chosen months, so capital averages the staggered selections and only the expiring slice trades each month.">
+              <input type="checkbox" id="thm-bt-overlap" /> overlap monthly tranches</label>
+            <label class="panel-note" style="margin-left:0" title="Checked: buy the chosen weights at each rebalance and hold the shares, so winners drift to larger weights between trades — what a monthly/quarterly rebalancer actually owns. Unchecked: reset to the formation weights every day, the academic construction.">
+              <input type="checkbox" id="thm-bt-drift" checked /> weights drift between rebalances</label>
+            <label class="panel-note" style="margin-left:0" title="How each rebalance's buys are sized. Equal weight is the book's construction; market-cap weight sizes by company value — today's caps walked back along each name's price path, so bigger companies carry bigger positions.">weighting
+              <select id="thm-bt-weight" class="mono" style="margin-left:6px">
+                <option value="equal" selected>equal</option>
+                <option value="cap">market cap</option>
+              </select></label>
+            <button id="thm-bt-run" class="primary">Backtest the strategy</button>
+            <button id="thm-bt-save" class="ghost" title="Store the backtest with these dials on your account as a named, re-runnable strategy">Save backtest as strategy</button>
+            <span class="panel-note" style="margin-left:0">uses the dials above — index, lookback, skip, momentum % and quality %</span>
           </div>
-          <div id="tha-triage"></div>
+          <div class="row" id="thm-bt-save-row" style="display:none">
+            <select id="thm-bt-save-pick" class="mono" title="Save these dials as a new strategy, or land them on one you already saved"></select>
+            <input type="text" id="thm-bt-save-name" class="mono" style="min-width:320px" />
+            <button id="thm-bt-save-confirm" class="primary">Save to Current Strategies</button>
+            <button id="thm-bt-save-cancel" class="ghost">Cancel</button>
+          </div>
+          <div class="msg" id="thm-bt-save-msg"></div>
+          <div id="thm-bt-out"><div class="empty">Press “Backtest the strategy” to walk the construction through history.</div></div>
         </div>
 
         <div class="panel">
-          <div class="panel-h">MY ARBITRAGE THESES
-            <span class="panel-note">drafts retain the source, both legs, frozen evidence and live falsifiers</span>
-            <button id="tha-refresh" class="ghost panel-btn">Refresh</button>
+          <div class="panel-h">AI TRIAGE — IS THE RUN A STORY?
+            <span class="panel-note">one model call · must name what changed at the business, whether estimates led or followed the price, and what would end the trend</span>
           </div>
-          <div id="tha-msg" class="msg"></div>
-          <div id="tha-list" class="tablewrap"><div class="empty">No arbitrage theses yet.</div></div>
+          <div class="row">
+            <button id="thm-triage-run" class="primary" disabled>Triage the candidates</button>
+            <span id="thm-triage-note" class="panel-note" style="margin-left:0">checking availability…</span>
+          </div>
+          <div id="thm-triage"></div>
+        </div>
+
+        <div class="panel">
+          <div class="panel-h">MY MOMENTUM THESES
+            <span class="panel-note">drafts retain the source, direction, frozen evidence and live falsifiers</span>
+            <button id="thm-refresh" class="ghost panel-btn">Refresh</button>
+          </div>
+          <div id="thm-msg" class="msg"></div>
+          <div id="thm-list" class="tablewrap"><div class="empty">No momentum theses yet.</div></div>
+        </div>
+
+        <div class="panel">
+          <div class="panel-h">KEY — THE DIALS AND THE COLUMNS
+            <span class="panel-note">the defaults reproduce the book: 252 / 21 / top 10% / smoothest 50%</span>
+          </div>
+          <div class="tablewrap">
+            <table class="keytable">
+              <tbody>
+                <tr><td class="dim" colspan="2" style="padding-top:10px">THE DIALS</td></tr>
+                <tr><td class="mono">index</td><td>The universe that gets ranked. <span class="mono">sp900</span> is the S&amp;P 500 plus the S&amp;P 400 — all US large and mid caps, the closest match to the book's own universe.</td></tr>
+                <tr><td class="mono">lookback days</td><td>The whole momentum window, in trading days, skip included. 252 trading days ≈ twelve calendar months.</td></tr>
+                <tr><td class="mono">skip days</td><td>The most recent trading days <em>excluded</em> from the measurement (21 ≈ one month). The freshest month tends to reverse rather than continue, so momentum is measured up to a month ago and stops there.</td></tr>
+                <tr><td class="mono">momentum pct</td><td>The share of the universe kept by 12-2 return. 10 is the book's top decile — on sp900 that keeps roughly 90 names.</td></tr>
+                <tr><td class="mono">quality pct</td><td>The share of that momentum leg surviving the smoothness re-rank, smoothest first. 50 is the book's cut.</td></tr>
+                <tr><td class="mono">include choppy</td><td>Also emit the names the quality cut removed, labelled <span class="mono">choppy_momentum</span>, so smooth and choppy can be compared — and graded against each other in the signal log.</td></tr>
+                <tr><td class="mono">limit</td><td>Maximum candidate cards emitted to the table and to triage.</td></tr>
+                <tr><td class="dim" colspan="2" style="padding-top:14px">THE COLUMNS</td></tr>
+                <tr><td class="mono">momentum 12 2</td><td>Total return from the start of the lookback to the start of the skip — roughly twelve months back to one month back. The number the universe is ranked on.</td></tr>
+                <tr><td class="mono">momentum rank</td><td>That return's percentile within everything measured; 100% is the strongest name in the universe.</td></tr>
+                <tr><td class="mono">fip</td><td>Frog-in-the-pan: sign(return) × (%down days − %up days). More negative = smoother — a run built from many small up days, the kind the book argues persists because continuous information diffuses slowly. Positive for a winner means the return came in a few jumps that were mostly repriced at once.</td></tr>
+                <tr><td class="mono">positive / negative days</td><td>The share of trading days inside the measured window that closed up or down. The raw material of FIP.</td></tr>
+                <tr><td class="mono">skipped month</td><td>The return over the excluded recent days — shown so you can see what the measurement deliberately ignored. It never affects the ranking.</td></tr>
+                <tr><td class="mono">family</td><td><span class="mono">smooth_momentum</span> survived the quality cut; <span class="mono">choppy_momentum</span> did not and only appears with <span class="mono">include choppy</span> on.</td></tr>
+                <tr><td class="mono">score</td><td>Momentum percentile minus FIP — one continuous strength number that orders the queue and is what the signal log grades later.</td></tr>
+                <tr><td class="dim" colspan="2" style="padding-top:14px">THE BACKTEST</td></tr>
+                <tr><td class="mono">years</td><td>Calendar years of prices reconstructed. The first year feeds the first selection's lookback, so 5 years of prices simulate roughly 4 years of returns.</td></tr>
+                <tr><td class="mono">quarter</td><td>The equal-weight smooth portfolio's return from one rebalance to the next, shown beside the whole universe equal-weighted and SPY over the same days.</td></tr>
+                <tr><td class="mono">turnover</td><td>The share of the portfolio replaced at that rebalance — the cost the book pays for freshness, and the drag no costless backtest shows.</td></tr>
+                <tr><td class="mono">survivorship</td><td>The walk holds <em>today's</em> membership fixed. Names that crashed out of the index along the way — momentum's own failure mode — never appear, so every curve is flattered. Evidence about the construction, never a forecast.</td></tr>
+              </tbody>
+            </table>
+          </div>
+          <p class="hintline">Rebalance seasonality: the book trades at the ends of February, May, August and November — ahead of quarter-end window dressing and tax-motivated selling. The context line under the table says when the next window falls.</p>
         </div>
       </section>
 
+      <!-- Current strategies: saved, re-runnable screens and backtests -->
+      <section id="view-strategies" class="view">
+        <h1>Current Strategies</h1>
+        <p class="lede">Every screen, scan or backtest you save lands here as a named,
+          re-runnable strategy — the command plus the exact dials you had set, stored on your
+          account. Run one again anytime for fresh data, star the ones you live in, and keep
+          adding more: from any tab that offers a “Save … as strategy” button (Thesis — Momentum
+          has two), or by hand below. Click a strategy to open it like a folder and file your
+          tracked theses inside it — the filing is a reference, so a thesis renamed or broken
+          elsewhere shows its current state here.</p>
+
+        <div class="panel">
+          <div class="panel-h">MY STRATEGIES
+            <span class="panel-note">★ favourites sort first · a run executes with today’s data and counts toward run history</span>
+            <button id="stg-refresh" class="ghost panel-btn">Refresh</button>
+          </div>
+          <div id="stg-list" class="tablewrap"><div class="empty">Loading…</div></div>
+        </div>
+
+        <div class="panel" id="stg-detail-panel" style="display:none">
+          <div class="panel-h"><span id="stg-detail-title">STRATEGY</span>
+            <span class="panel-note">what this strategy has produced — filed theses stay live, so their status updates as the thesis does</span>
+          </div>
+          <div id="stg-items" class="tablewrap"><div class="empty">Nothing filed here yet.</div></div>
+          <div class="row" style="margin-top:10px">
+            <select id="stg-att-select" style="min-width:300px"></select>
+            <button id="stg-att-add" class="ghost">File this thesis here</button>
+            <span id="stg-att-note" class="panel-note" style="margin-left:0"></span>
+          </div>
+        </div>
+
+        <div class="panel" id="stg-out-panel" style="display:none">
+          <div class="panel-h"><span id="stg-out-title">LAST RUN</span></div>
+          <div id="stg-out"></div>
+        </div>
+
+        <div class="panel">
+          <div class="panel-h">ADD A STRATEGY BY HAND
+            <span class="panel-note">any registered command works — browse them under DATA · the server refuses unknown paths and parameters</span>
+          </div>
+          <div class="row wrap">
+            <input id="stg-new-name" placeholder="Name (e.g. QM screen — sp900)" style="width:240px" />
+            <input id="stg-new-path" class="mono" placeholder="/thesis/quantitative_momentum" style="width:280px" />
+            <input id="stg-new-params" class="mono" placeholder='{"index":"sp900","momentum_pct":10}' style="flex:1;min-width:220px" />
+          </div>
+          <div class="row">
+            <input id="stg-new-desc" placeholder="Note to your future self (optional)" style="flex:1" />
+            <button id="stg-add" class="primary">Save strategy</button>
+          </div>
+          <div id="stg-msg" class="msg"></div>
+        </div>
+      </section>
+
+      <!-- Arbitrage thesis generation -->
       <!-- Flagged: change detection — what moved between a filer's last two filings -->
       <section id="view-flagged" class="view">
         <h1>Flagged</h1>
@@ -2511,14 +2665,17 @@
         <div class="tabs" id="hf-tabs" style="max-width:560px">
           <button class="tab active" data-hftab="viewer">Fund viewer</button>
           <button class="tab" data-hftab="collective">Collective</button>
-          <button class="tab" data-hftab="history">History</button>
+          <button class="tab" data-hftab="history">Historical</button>
         </div>
 
         <div id="hftab-viewer" class="hftab active">
         <div class="panel">
           <div class="panel-h">FUND 13F BOOK <span id="hf-note" class="panel-note"></span></div>
           <div class="row wrap">
-            <input id="hf-query" placeholder="Fund name — e.g. Pershing Square, Renaissance Technologies" style="min-width:320px">
+            <select id="hf-fund" class="mono" style="min-width:300px" title="Every watched fund, grouped by category — picking one loads its book. The first entry switches to a free-text lookup of any EDGAR filer.">
+              <option value="">Loading the watchlist…</option>
+            </select>
+            <input id="hf-query" placeholder="Any 13F filer — e.g. Soros Fund Management" style="min-width:320px">
             <label class="inline-label">Rows
               <select id="hf-limit">
                 <option value="25" selected>25</option>
@@ -2529,22 +2686,8 @@
             </label>
             <button id="hf-run" class="primary">Load book</button>
           </div>
-          <div class="chiprow" id="hf-quick">
-            <button class="chip sm" data-hf-q="Pershing Square Capital">Pershing Square</button>
-            <button class="chip sm" data-hf-q="Elliott Investment Management">Elliott</button>
-            <button class="chip sm" data-hf-q="Third Point LLC">Third Point</button>
-            <button class="chip sm" data-hf-q="Starboard Value">Starboard</button>
-            <button class="chip sm" data-hf-q="Icahn Carl">Icahn</button>
-            <button class="chip sm" data-hf-q="Berkshire Hathaway">Berkshire</button>
-            <button class="chip sm" data-hf-q="Norges Bank">Norges Bank</button>
-            <button class="chip sm" data-hf-q="Public Investment Fund">PIF (Saudi)</button>
-            <button class="chip sm" data-hf-q="Renaissance Technologies">Renaissance</button>
-            <button class="chip sm" data-hf-q="Bridgewater Associates">Bridgewater</button>
-            <button class="chip sm" data-hf-q="Tiger Global Management">Tiger Global</button>
-            <button class="chip sm" data-hf-q="Baupost Group">Baupost</button>
-          </div>
           <div id="hf-warn" class="hintline"></div>
-          <div id="hf-out" class="tablewrap"><div class="empty">Type a fund name and press Load book, or pick one above. The name is resolved against EDGAR's filer register, so any institution above the $100M 13F threshold works.</div></div>
+          <div id="hf-out" class="tablewrap"><div class="empty">Pick a watched fund from the dropdown — its book loads on selection — or choose “Any other 13F filer…” and type a name. Free-text names resolve against EDGAR's filer register, so any institution above the $100M 13F threshold works.</div></div>
         </div>
 
         <div class="panel">
@@ -2610,9 +2753,19 @@
         <!-- ---- History: one filer's book through time, recorded as it is read ---- -->
         <div id="hftab-history" class="hftab">
           <div class="panel">
+            <div class="panel-h">AUTOMATIC 13F CAPTURE <span id="hfs-note" class="panel-note">checking the clock…</span>
+              <button id="hfs-run" class="ghost panel-btn" title="Check every watched fund's EDGAR index right now and record any newly filed 13F">Check for new filings now</button>
+            </div>
+            <div id="hfs-out"><div class="empty">Every watched fund's EDGAR submissions index is checked on a clock, and any newly filed 13F is recorded into the terminal's append-only store the moment it is seen — so the history and changes below stay current without a button press. The button forces a pass right now; only the funds with something new (or a problem) are listed.</div></div>
+          </div>
+
+          <div class="panel">
             <div class="panel-h">BOOK THROUGH TIME <span id="hfh-note" class="panel-note"></span></div>
             <div class="row wrap">
-              <input id="hfh-query" placeholder="Fund name — any 13F filer, e.g. Pershing Square" style="min-width:320px">
+              <select id="hfh-fund" class="mono" style="min-width:300px" title="Every watched fund, grouped by category. The first entry switches to a free-text lookup of any EDGAR filer.">
+                <option value="">Loading the watchlist…</option>
+              </select>
+              <input id="hfh-query" placeholder="Any 13F filer — e.g. Soros Fund Management" style="min-width:320px">
               <label class="inline-label">Quarters
                 <select id="hfh-quarters">
                   <option value="4">4</option>
@@ -2627,6 +2780,97 @@
             <div id="hfh-out" class="tablewrap"><div class="empty">One row per past 13F, newest first: how big the book was, what it was worth, the top holding, and how many issuers entered or left versus the quarter before. Below it, the current top holdings traced back through every quarter as % of book. Each book is recorded into the terminal's append-only observation store the first time it is read from EDGAR, so a fund's history loads from local record afterwards. Big quant books (AQR, Citadel) mean big filings — 8 quarters cold can take a couple of minutes.</div></div>
             <div id="hfh-matrix" class="tablewrap" style="margin-top:14px"></div>
           </div>
+
+          <div class="panel">
+            <div class="panel-h">HOLDINGS CHANGES <span id="hfd-note" class="panel-note"></span></div>
+            <div id="hfd-out" class="tablewrap"><div class="empty">What the fund actually traded between consecutive filings — entries, exits, adds and trims, biggest moves first, newest quarter at the top. Loads with the history above. A position whose share count did not change merely repriced and is not listed.</div></div>
+          </div>
+        </div>
+      </section>
+
+      <!-- Notebook (embedded JupyterLab) -->
+      <section id="view-notebook" class="view">
+        <h1>Notebook</h1>
+        <p class="lede">
+          A full JupyterLab, running locally and embedded here. Its file browser is
+          rooted at this repo — keep notebooks in <code>notebooks/</code> — and the
+          <em>Python (MFT .venv)</em> kernel imports <code>backend.*</code> directly.
+        </p>
+        <div class="panel">
+          <div class="panel-h">JUPYTERLAB
+            <span id="nb-note" class="panel-note"></span>
+            <span class="pg-actions">
+              <button id="nb-open" class="ghost panel-btn" style="display:none" title="Open in its own browser tab">Open ↗</button>
+              <button id="nb-stop" class="ghost panel-btn" style="display:none">Stop</button>
+              <button id="nb-start" class="primary panel-btn" style="display:none">Start server</button>
+            </span>
+          </div>
+          <div id="nb-out"><div class="empty">Checking the Jupyter server…</div></div>
+          <div id="nb-wrap" style="display:none;padding:8px">
+            <iframe id="nb-frame" title="JupyterLab"
+              style="width:100%;height:calc(100vh - 250px);min-height:480px;border:0;border-radius:4px;background:#fff"
+              allow="clipboard-read; clipboard-write"></iframe>
+          </div>
+        </div>
+      </section>
+
+      <!-- VS Code (embedded code serve-web) -->
+      <section id="view-vscode" class="view">
+        <h1>VS Code</h1>
+        <p class="lede">
+          Visual Studio Code served locally by its own CLI (<code>code serve-web</code>)
+          and embedded here, opened on this repo. The very first start downloads the
+          web server bits once, so give it a minute.
+        </p>
+        <div class="panel">
+          <div class="panel-h">VS CODE
+            <span id="vsc-note" class="panel-note"></span>
+            <span class="pg-actions">
+              <button id="vsc-open" class="ghost panel-btn" style="display:none" title="Open in its own browser tab">Open ↗</button>
+              <button id="vsc-stop" class="ghost panel-btn" style="display:none">Stop</button>
+              <button id="vsc-start" class="primary panel-btn" style="display:none">Start server</button>
+            </span>
+          </div>
+          <div id="vsc-out"><div class="empty">Checking the VS Code server…</div></div>
+          <div id="vsc-wrap" style="display:none;padding:8px">
+            <iframe id="vsc-frame" title="VS Code"
+              style="width:100%;height:calc(100vh - 250px);min-height:480px;border:0;border-radius:4px;background:#1f1f1f"
+              allow="clipboard-read; clipboard-write"></iframe>
+          </div>
+        </div>
+      </section>
+
+      <!-- Library (saved research files) -->
+      <section id="view-library" class="view">
+        <h1>Library</h1>
+        <p class="lede">
+          Your saved research files — past-test snapshots, scripts, notebooks — living in
+          <code>library/</code> and <code>notebooks/</code> inside the repo: the same tree
+          the Notebook and VS Code tabs edit, on the same data layer
+          (<code>mft</code> on the venv kernel, or the HTTP API). Save a run from
+          “Past tests” and its metrics <em>and equity curve</em> land here as JSON.
+        </p>
+        <div class="panel">
+          <div class="panel-h">FILES
+            <span id="lib-note" class="panel-note"></span>
+            <span class="pg-actions">
+              <button id="lib-new-note" class="ghost panel-btn">New notebook</button>
+              <button id="lib-new-script" class="ghost panel-btn">New script</button>
+              <button id="lib-refresh" class="ghost panel-btn">Refresh</button>
+            </span>
+          </div>
+          <div id="lib-out"><div class="empty">Loading the Library…</div></div>
+        </div>
+        <div class="panel" id="lib-preview-panel" style="display:none">
+          <div class="panel-h">PREVIEW
+            <span id="lib-preview-name" class="panel-note"></span>
+            <span class="pg-actions">
+              <button id="lib-open-nb" class="ghost panel-btn" title="Open this file in the embedded JupyterLab">Open in Notebook</button>
+              <button id="lib-download" class="ghost panel-btn">Download</button>
+              <button id="lib-delete" class="ghost panel-btn">Delete</button>
+            </span>
+          </div>
+          <pre id="lib-preview" class="mono" style="margin:0;padding:12px 14px;max-height:420px;overflow:auto;white-space:pre-wrap"></pre>
         </div>
       </section>
 

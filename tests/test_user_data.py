@@ -41,6 +41,7 @@ def test_schema_contains_every_table():
     tables = {t["table"] for t in schema_overview()}
     assert tables == {
         "users", "user_sessions", "user_settings", "saved_commands", "saved_results",
+        "strategy_items",
         "command_runs", "watchlists", "watchlist_items", "alerts", "calendar_events",
         "backtest_runs", "portfolios", "positions", "transactions",
         "theses", "thesis_evidence", "thesis_checks",
@@ -238,6 +239,52 @@ def test_saved_command_validates_against_the_registry(auth_client):
     )
     assert bad_param.status_code == 400
     assert "not_a_param" in bad_param.json()["detail"]
+
+
+def test_saved_command_update_validates_like_create(auth_client):
+    """New dials can land on an existing strategy, but only declared ones.
+
+    The Thesis — Momentum save dropdown updates a saved strategy in place via
+    PATCH, so the create-time promise — a stored strategy re-runs cleanly
+    months from now — has to survive edits too.
+    """
+    saved_id = auth_client.post("/api/user/saved", json={
+        "name": "QM backtest dials",
+        "command_path": "/thesis/quantitative_momentum_backtest",
+        "parameters": {"index": "sp500", "years": 5},
+    }).json()["id"]
+    url = "/api/user/saved/{}".format(saved_id)
+
+    updated = auth_client.patch(url, json={
+        "parameters": {"index": "sp900", "hold_months": 1, "overlap": True}})
+    assert updated.status_code == 200
+    assert updated.json()["parameters"] == {
+        "index": "sp900", "hold_months": 1, "overlap": True}
+
+    undeclared = auth_client.patch(url, json={"parameters": {"hold_monthss": 2}})
+    assert undeclared.status_code == 400
+    assert "hold_monthss" in undeclared.json()["detail"]
+    assert auth_client.patch(url, json={"command_path": "/nope/nope"}).status_code == 400
+    # A path change is checked against the parameters it would carry along.
+    wrong_home = auth_client.patch(url, json={"command_path": "/equity/price/quote"})
+    assert wrong_home.status_code == 400
+
+    # Nothing above touched the row.
+    kept = auth_client.get("/api/user/saved").json()[0]
+    assert kept["command_path"] == "/thesis/quantitative_momentum_backtest"
+    assert kept["parameters"]["hold_months"] == 1
+
+
+def test_saved_command_rename_collisions_are_refused(auth_client):
+    ids = {}
+    for name in ("first", "second"):
+        ids[name] = auth_client.post("/api/user/saved", json={
+            "name": name, "command_path": "/equity/price/quote",
+            "parameters": {"symbol": "AAPL"}}).json()["id"]
+    url = "/api/user/saved/{}".format(ids["first"])
+    assert auth_client.patch(url, json={"name": "second"}).status_code == 400
+    # Re-asserting its own name is a no-op, not a collision.
+    assert auth_client.patch(url, json={"name": "first"}).status_code == 200
 
 
 def test_saved_command_names_are_unique_per_user(auth_client, other_client):

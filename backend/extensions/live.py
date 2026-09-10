@@ -224,3 +224,49 @@ def price_tick_stats(start_date: str, end_date: Optional[str] = None,
     symbols = norm_symbols(symbol) if symbol else None
     df = tickdb.day_stats(start_date, end_date, symbols)
     return Result(df, provider="local", extra={"rows": len(df)})
+
+
+@command("/equity/price/pricebook", providers=("robinhood",),
+         summary="Level 2 order book — Nasdaq TotalView depth via your Robinhood Gold login",
+         examples=("symbol=AAPL", "symbol=NVDA&depth=20"))
+def price_pricebook(symbol: str, depth: int = 10, provider: Optional[str] = None) -> Result:
+    """The live bid/ask ladder, one row per price level, best price first.
+
+    Robinhood Gold includes Nasdaq TotalView; this is that book, read as a
+    snapshot through your own logged-in session (one-time setup:
+    ``python -m backend.providers.robinhood``). ``depth`` caps the levels kept
+    per side. Snapshot semantics — poll it; there is no push feed behind it.
+    """
+    from ..providers import robinhood as rh
+
+    resolve_provider(provider, ("robinhood",))
+    symbols = norm_symbols(symbol)
+    if len(symbols) != 1:
+        raise EmptyDataError(
+            "The pricebook is one symbol at a time; got {}".format(", ".join(symbols)))
+    book = rh.pricebook(symbols[0])
+    depth = max(1, min(int(depth), 200))
+    rows: List[Dict[str, Any]] = []
+    for side, levels in (("bid", book["bids"]), ("ask", book["asks"])):
+        levels = sorted(levels, key=lambda l: l["price"], reverse=(side == "bid"))[:depth]
+        cum = 0
+        for rank, level in enumerate(levels, 1):
+            cum += level["size"]
+            rows.append({"symbol": book["symbol"], "side": side, "level": rank,
+                         "price": level["price"], "size": level["size"], "size_cum": cum})
+    df = pd.DataFrame(rows)
+    bids = df[df["side"] == "bid"]
+    asks = df[df["side"] == "ask"]
+    best_bid = float(bids["price"].max()) if len(bids) else None
+    best_ask = float(asks["price"].min()) if len(asks) else None
+    bid_total = int(bids["size"].sum())
+    ask_total = int(asks["size"].sum())
+    return Result(df, provider="robinhood", extra={
+        "updated_at": book.get("updated_at"),
+        "best_bid": best_bid, "best_ask": best_ask,
+        "spread": (best_ask - best_bid) if (best_bid is not None and best_ask is not None) else None,
+        "mid": (best_ask + best_bid) / 2 if (best_bid is not None and best_ask is not None) else None,
+        # Share totals and the buy-side share of them, within the shown depth.
+        "bid_size_total": bid_total, "ask_size_total": ask_total,
+        "imbalance": bid_total / (bid_total + ask_total) if (bid_total + ask_total) else None,
+    })

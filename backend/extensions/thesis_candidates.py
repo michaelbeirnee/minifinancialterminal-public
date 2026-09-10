@@ -1540,3 +1540,361 @@ def factor_investing(index: str = "sp500", lookback_days: int = 420,
                "factor_corr": analysis.get("factor_corr"),
                "factor_series": analysis.get("factor_series")},
     )
+
+
+# --------------------------------------------------------------------------- #
+# Value spread: how much more the market pays for expensive than for cheap
+# --------------------------------------------------------------------------- #
+_VALUE_SPREAD_ATTENTION_ONLY = (
+    "The value spread is expected-return context for a diversified factor "
+    "portfolio, not a signal about any listed row. Its history here is "
+    "price-reconstructed with today's fundamentals and today's membership held "
+    "fixed, so the percentile is a short-window read, and a wide spread has "
+    "historically kept widening for years before it paid."
+)
+
+#: The per-share fundamentals one custom-screen payload carries, each the
+#: denominator of one valuation multiple. Sales are absent from the payload,
+#: which is why the composite is these three rather than Asness's four.
+_VALUE_MEASURES = ("pb", "pe", "fpe")
+
+#: Names a sector needs in a measure before within-sector ranks say anything.
+#: Below this a sector's members keep their whole-universe rank instead.
+_VALUE_MIN_SECTOR = 5
+
+#: Share of the panel's rows a listing must cover to enter the reconstruction.
+#: Later arrivals would make the early spread a different, smaller universe.
+_VALUE_MIN_COVERAGE = 0.5
+
+
+def _value_rank_frame(multiples: pd.DataFrame, sectors: Mapping[str, str],
+                      sector_neutral: bool) -> pd.DataFrame:
+    """Daily cheapness percentiles: 1.0 is the cheapest name on this measure.
+
+    Sector-neutral ranking is Asness's own adjustment — a bank is cheap
+    against banks, not against software — but it is only honoured where the
+    sector has enough measured members to rank within; the rest keep their
+    whole-universe percentile rather than a rank among two peers.
+    """
+    ranks = multiples.rank(axis=1, pct=True, ascending=False)
+    if not sector_neutral:
+        return ranks
+    by_sector: Dict[str, List[str]] = {}
+    for symbol in multiples.columns:
+        sector = sectors.get(symbol)
+        if sector:
+            by_sector.setdefault(sector, []).append(symbol)
+    for members in by_sector.values():
+        if len(members) >= _VALUE_MIN_SECTOR:
+            ranks[members] = multiples[members].rank(
+                axis=1, pct=True, ascending=False)
+    return ranks
+
+
+@cached("thesis.value_spread.v1", ttl=TTL_DAILY)
+def _value_spread_build(universe_size: int, min_market_cap_bn: float,
+                        lookback_days: int, breakpoint_pct: float,
+                        sector_neutral: bool) -> Dict[str, Any]:
+    """Screen, price panel, daily re-sort and the spread series, cached daily.
+
+    The heavy inputs are one custom screen (the quote payload carries book
+    value and trailing and forward EPS per share) and one batched price
+    download. The reconstruction holds both fixed — today's per-share
+    fundamentals, today's membership — and lets only prices move: each day
+    every name's multiples are recomputed at that day's close, the universe is
+    re-ranked on the composite, terciles re-form, and the spread is the
+    expensive tercile's median multiple over the cheap tercile's. That is the
+    honest version of Asness's series this data can support, and its failure
+    mode is stated wherever the number appears: it is a fixed-fundamental,
+    fixed-membership approximation over a short window, not the fifty-year
+    cross-section AQR measures.
+    """
+    from datetime import date, timedelta
+
+    from .screener import _close_panel_bulk, _listed_lookup, _norm_sym
+
+    frame = yahoo.equity_screen(
+        [["gt", "intradaymarketcap", min_market_cap_bn * 1_000_000_000],
+         _US_LISTED],
+        limit=universe_size, sort_field="intradaymarketcap", sort_asc=False)
+
+    # One issuer, one row: both Alphabet classes clear a cap sort, carry the
+    # same fundamentals, and would land in the same tercile twice.
+    names: Dict[str, Dict[str, Any]] = {}
+    seen: set = set()
+    dropped_thin = 0
+    for raw in frame.to_dict("records"):
+        symbol = _norm_sym(str(_first(raw, _ALIASES["symbol"]) or ""))
+        if not symbol:
+            continue
+        issuer = str(_first(raw, _ALIASES["issuer"]) or symbol)
+        key = issuer.partition(" (")[0].strip().casefold()
+        if key in seen:
+            continue
+        seen.add(key)
+        price = _number(raw.get("regularMarketPrice"))
+        book = _number(raw.get("bookValue"))
+        eps = _number(raw.get("epsTrailingTwelveMonths"))
+        feps = _number(raw.get("epsForward"))
+        per_share = {
+            "pb": book if book is not None and book > 0 else None,
+            "pe": eps if eps is not None and eps > 0 else None,
+            "fpe": feps if feps is not None and feps > 0 else None,
+        }
+        # Losses and negative book drop a name from those measures, exactly as
+        # they drop out of E/P sorts; two live measures keep it in the composite.
+        if price is None or price <= 0 or sum(
+                1 for v in per_share.values() if v is not None) < 2:
+            dropped_thin += 1
+            continue
+        names[symbol] = {
+            "issuer": issuer,
+            "per_share": per_share,
+            "market_cap": _number(raw.get("marketCap")),
+            "last_price": price,
+            "one_year_change": _scaled(
+                _number(raw.get("fiftyTwoWeekChangePercent")), 0.01),
+            "pb": price / per_share["pb"] if per_share["pb"] else None,
+            "pe": price / per_share["pe"] if per_share["pe"] else None,
+            "fpe": price / per_share["fpe"] if per_share["fpe"] else None,
+        }
+    if len(names) < 20:
+        raise EmptyDataError(
+            "Only {} screened listings carried two usable valuation measures — "
+            "too few to split into terciles".format(len(names)))
+
+    listed, _ = _listed_lookup()
+    sectors = {sym: (listed.get(sym) or {}).get("sector") for sym in names}
+    for sym, row in names.items():
+        row["sector"] = sectors.get(sym)
+
+    start = str(date.today() - timedelta(days=int(lookback_days)))
+    panel = _close_panel_bulk(sorted(names), start)
+    coverage = panel.notna().mean()
+    thin_history = int((coverage < _VALUE_MIN_COVERAGE).sum())
+    panel = panel.loc[:, coverage >= _VALUE_MIN_COVERAGE]
+    panel = panel[[sym for sym in panel.columns if sym in names]]
+    if len(panel) < 120 or panel.shape[1] < 20:
+        raise EmptyDataError(
+            "Only {} listings kept {} days of history — not enough to "
+            "reconstruct a spread".format(panel.shape[1], len(panel)))
+
+    # Multiples move only through the price: P/B(t) = price(t) / today's book.
+    multiples: Dict[str, pd.DataFrame] = {}
+    for measure in _VALUE_MEASURES:
+        cols = [sym for sym in panel.columns
+                if names[sym]["per_share"][measure] is not None]
+        if cols:
+            multiples[measure] = panel[cols].div(
+                pd.Series({sym: names[sym]["per_share"][measure]
+                           for sym in cols}), axis=1)
+
+    ranks = {measure: _value_rank_frame(mult, sectors, sector_neutral)
+             for measure, mult in multiples.items()}
+    universe = sorted(panel.columns)
+    stacked = [r.reindex(columns=universe) for r in ranks.values()]
+    measured = sum(r.notna().astype(int) for r in stacked)
+    raw = (sum(r.fillna(0.0) for r in stacked)
+           / measured.where(measured >= 2))
+    # The mean of percentiles bunches toward 0.5, so the tercile cut is made on
+    # a re-rank of the composite — that keeps the legs the width the
+    # breakpoint names, while within-sector order still comes from the
+    # sector-neutral ranks underneath. Each leg is cut off its own rank
+    # direction: one ascending percentile would hand the cheap leg one name
+    # more than the expensive leg whenever the breakpoint falls between ranks.
+    composite = raw.rank(axis=1, pct=True)
+    richness = raw.rank(axis=1, pct=True, ascending=False)
+
+    cut = breakpoint_pct / 100.0
+    cheap_mask = composite >= (1.0 - cut)
+    expensive_mask = richness >= (1.0 - cut)
+
+    spreads: Dict[str, pd.Series] = {}
+    for measure, mult in multiples.items():
+        wide = mult.reindex(columns=universe)
+        cheap_median = wide.where(cheap_mask).median(axis=1)
+        expensive_median = wide.where(expensive_mask).median(axis=1)
+        spreads[measure] = expensive_median / cheap_median
+    spread_frame = pd.DataFrame(spreads).dropna(how="all")
+    # Geometric mean across the measures, so no single multiple's scale owns
+    # the composite; this is the headline series.
+    logs = pd.DataFrame({m: spread_frame[m] for m in multiples}).apply(
+        lambda col: col.map(math.log))
+    spread_frame["composite"] = logs.mean(axis=1).map(math.exp)
+    spread_frame = spread_frame.dropna(subset=["composite"])
+    if spread_frame.empty:
+        raise EmptyDataError("The spread series came out empty — no day had "
+                             "both a cheap and an expensive median")
+
+    series = spread_frame["composite"]
+    now = float(series.iloc[-1])
+    percentile = float((series <= now).mean())
+    sigma = float(series.std(ddof=1))
+    zscore = (now - float(series.mean())) / sigma if sigma > 0 else None
+
+    # Weekly sampling keeps the payload a few hundred points; the last bar is
+    # the level the as_of date names, so it always survives.
+    sampled = spread_frame.iloc[::5]
+    if sampled.empty or sampled.index[-1] != spread_frame.index[-1]:
+        sampled = pd.concat([sampled, spread_frame.iloc[[-1]]])
+
+    def _leg_profile(mask_row: pd.Series) -> Dict[str, Any]:
+        members = [sym for sym in universe if bool(mask_row.get(sym))]
+        rows = [names[sym] for sym in members]
+
+        def median_of(field: str) -> Optional[float]:
+            values = [row[field] for row in rows
+                      if isinstance(row.get(field), (int, float))]
+            values.sort()
+            if not values:
+                return None
+            middle = len(values) // 2
+            return (values[middle] if len(values) % 2
+                    else (values[middle - 1] + values[middle]) / 2.0)
+
+        largest = sorted(members, key=lambda s: names[s].get("market_cap") or 0,
+                         reverse=True)
+        return {
+            "count": len(members),
+            "median_pb": median_of("pb"),
+            "median_pe": median_of("pe"),
+            "median_fpe": median_of("fpe"),
+            "median_market_cap": median_of("market_cap"),
+            "median_one_year_change": median_of("one_year_change"),
+            "largest": [names[s]["issuer"] for s in largest[:5]],
+        }
+
+    last = spread_frame.index[-1]
+    final_rank = composite.loc[last]
+    return {
+        "as_of": str(last.date()),
+        "universe_count": len(universe),
+        "screened": len(frame),
+        "dropped_thin": dropped_thin,
+        "thin_history": thin_history,
+        "sector_neutral": bool(sector_neutral),
+        "breakpoint_pct": breakpoint_pct,
+        "coverage": {m: int(mult.shape[1]) for m, mult in multiples.items()},
+        "series": {
+            "dates": [str(d.date()) for d in sampled.index],
+            **{m: [round(float(v), 3) if v == v else None
+                   for v in sampled[m]]
+               for m in list(multiples) + ["composite"]},
+        },
+        "now": {m: (round(float(spread_frame[m].iloc[-1]), 3)
+                    if spread_frame[m].iloc[-1] == spread_frame[m].iloc[-1]
+                    else None)
+                for m in list(multiples) + ["composite"]},
+        "percentile": round(percentile, 4),
+        "zscore": round(zscore, 2) if zscore is not None else None,
+        "series_mean": round(float(series.mean()), 3),
+        "legs": {
+            "cheap": _leg_profile(cheap_mask.loc[last]),
+            "expensive": _leg_profile(expensive_mask.loc[last]),
+        },
+        "names": {
+            sym: {
+                "issuer": names[sym]["issuer"],
+                "sector": names[sym].get("sector"),
+                "rank": (round(float(final_rank[sym]), 4)
+                         if final_rank[sym] == final_rank[sym] else None),
+                "market_cap": names[sym].get("market_cap"),
+                "pb": names[sym].get("pb"),
+                "pe": names[sym].get("pe"),
+                "fpe": names[sym].get("fpe"),
+                "one_year_change": names[sym].get("one_year_change"),
+            }
+            for sym in universe
+        },
+    }
+
+
+@command("/thesis/value_spread", providers=("yahoo",),
+         summary="Asness's value spread: what the expensive tercile pays over the cheap one")
+def value_spread(universe_size: int = 200, min_market_cap_bn: float = 2.0,
+                 lookback_days: int = 1095, breakpoint_pct: float = 30.0,
+                 sector_neutral: bool = True, limit: int = 20,
+                 provider: Optional[str] = None) -> Result:
+    """The value spread as Cliff Asness describes it, on this platform's data.
+
+    Rank the largest US listings on a composite of book-to-price and trailing
+    and forward earnings yield — each name against its own sector, which is
+    AQR's adjustment for 'cheap industries' — and split terciles. The spread
+    is how many times the expensive tercile's median multiples the market pays
+    over the cheap tercile's, read against a price-reconstructed history for a
+    percentile. A historically wide spread is Asness's case that the value
+    factor is itself cheap; the queue below it is both extremes of the sort,
+    because the factor trade has two legs and either can be the wrong one.
+    """
+    src = resolve_provider(provider, ("yahoo",))
+    universe_size = max(50, min(int(universe_size), 250))
+    min_market_cap_bn = max(0.1, min(float(min_market_cap_bn), 1000.0))
+    lookback_days = max(365, min(int(lookback_days), 2500))
+    breakpoint_pct = max(10.0, min(float(breakpoint_pct), 40.0))
+    limit = max(1, min(int(limit), 40))
+
+    built = _value_spread_build(universe_size, min_market_cap_bn,
+                                lookback_days, breakpoint_pct,
+                                bool(sector_neutral))
+
+    ranked = sorted(
+        ((sym, info) for sym, info in built["names"].items()
+         if info.get("rank") is not None),
+        key=lambda pair: pair[1]["rank"], reverse=True)
+    spread_now = (built.get("now") or {}).get("composite")
+    percentile = built.get("percentile")
+
+    def _row(sym: str, info: Mapping[str, Any], family: str) -> Dict[str, Any]:
+        rank = float(info["rank"])
+        return {
+            "symbol": sym,
+            "issuer": info.get("issuer") or sym,
+            "family": family,
+            "sector": info.get("sector"),
+            "market_cap": info.get("market_cap"),
+            "price_to_book": info.get("pb"),
+            "pe_ratio": info.get("pe"),
+            "forward_pe": info.get("fpe"),
+            "one_year_change": info.get("one_year_change"),
+            "value_rank": rank,
+            "spread_composite": spread_now,
+            "spread_percentile": percentile,
+            "action": "investigate",
+        }
+
+    cheap_slots = (limit + 1) // 2
+    rows = [_row(sym, info, "cheap_leg") for sym, info in ranked[:cheap_slots]]
+    rows += [_row(sym, info, "expensive_leg")
+             for sym, info in ranked[::-1][:limit - cheap_slots]]
+
+    params = {"universe_size": universe_size,
+              "min_market_cap_bn": min_market_cap_bn,
+              "lookback_days": lookback_days,
+              "breakpoint_pct": breakpoint_pct,
+              "sector_neutral": bool(sector_neutral), "limit": limit}
+    return _finish(
+        rows, category=sources.VALUE_SPREAD, limit=limit, provider=src,
+        params=params,
+        what="No name carried a composite value rank",
+        family=lambda row: row["family"],
+        # Extremity either way: 1 is the deepest of its leg, 0 the median name.
+        # A rank of exactly 0.0 is the richest name, not a missing field.
+        score=lambda row: (abs(row["value_rank"] - 0.5) * 2.0
+                           if isinstance(row.get("value_rank"), (int, float))
+                           else 0.0),
+        hydrate=("revenue_growth", "eps_growth"),
+        keep=("sector", "market_cap", "price_to_book", "pe_ratio", "forward_pe",
+              "one_year_change", "revenue_growth", "eps_growth", "value_rank",
+              "spread_composite", "spread_percentile"),
+        warning=_VALUE_SPREAD_ATTENTION_ONLY,
+        as_of=built["as_of"],
+        extra={"universe": "largest US listings by market cap",
+               "universe_count": built["universe_count"],
+               "screened": built["screened"],
+               "dropped_thin": built["dropped_thin"],
+               "thin_history": built["thin_history"],
+               "value_spread": {key: built[key] for key in
+                                ("series", "now", "percentile", "zscore",
+                                 "series_mean", "legs", "sector_neutral",
+                                 "breakpoint_pct", "coverage")}},
+    )

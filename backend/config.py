@@ -78,6 +78,10 @@ class Settings(BaseSettings):
     eia_api_key: Optional[str] = None  # https://www.eia.gov/opendata/register.php
     bls_api_key: Optional[str] = None  # https://data.bls.gov/registrationEngine/
     nasdaq_api_key: Optional[str] = None  # https://data.nasdaq.com/sign-up
+    nass_api_key: Optional[str] = None  # https://quickstats.nass.usda.gov/api — USDA crop progress
+    cloudflare_api_token: Optional[str] = None  # https://dash.cloudflare.com/profile/api-tokens — Radar read
+    github_token: Optional[str] = None  # optional: lifts api.github.com from 60 to 5k requests/hour
+    entsoe_api_key: Optional[str] = None  # https://transparency.entsoe.eu — EU grid load
 
     # --- Live streaming ----------------------------------------------------
     # Yahoo's public streamer needs nothing and is the default. Alpaca is the
@@ -95,6 +99,18 @@ class Settings(BaseSettings):
     # than paper-api.alpaca.markets, so pointing this at the live API is an
     # error, not a feature.
     alpaca_paper_base: str = "https://paper-api.alpaca.markets"
+
+    # --- Robinhood Level 2 (rides your own Gold subscription) ---------------
+    # The one provider tied to a personal brokerage login rather than an API
+    # key: Robinhood Gold includes Nasdaq TotalView depth, and the pricebook
+    # serves it to any logged-in Gold session. Even these are optional — the
+    # intended setup is `python -m backend.providers.robinhood` run once from
+    # a terminal, which stores a reusable session under ~/.tokens/.
+    robinhood_username: Optional[str] = None
+    robinhood_password: Optional[str] = None
+    # Only for accounts using app-based TOTP two-factor: the base32 secret
+    # shown at 2FA setup, which lets the server mint codes non-interactively.
+    robinhood_totp_secret: Optional[str] = None
 
     # --- Daily production trading -------------------------------------------
     # Global kill switch for the daily production cycle. False means every run
@@ -123,6 +139,27 @@ class Settings(BaseSettings):
         if self.playground_enabled is not None:
             return self.playground_enabled
         return self.debug
+
+    # --- Lab (embedded JupyterLab + VS Code) --------------------------------
+    # The Notebook and VS Code tabs start real local servers as this process's
+    # user — same power, same rule as the playground: on for local work, off on
+    # an internet-reachable deployment unless switched on deliberately.
+    lab_enabled: Optional[bool] = None
+    lab_jupyter_port: int = 8890
+    lab_vscode_port: int = 8891
+
+    @property
+    def lab_on(self) -> bool:
+        if self.lab_enabled is not None:
+            return self.lab_enabled
+        return self.debug
+
+    # --- Library (saved research files) -------------------------------------
+    # Base directory holding the Library's roots (library/, notebooks/). The
+    # repo itself by default, deliberately: the embedded JupyterLab and VS Code
+    # are rooted there too, so a file saved in the Library is already in their
+    # trees. Tests point this at a scratch directory.
+    library_base_dir: str = str(BASE_DIR)
 
     # --- Tick recorder -------------------------------------------------------
     # Where recorded live ticks live, as date-partitioned Parquet. Deliberately
@@ -176,6 +213,14 @@ class Settings(BaseSettings):
     # Registered deterministic sources explicitly opt into this clock. Zero
     # switches it off; model triage and thesis creation are never automatic.
     idea_sweep_interval_hours: float = 24.0
+
+    # --- Watched-fund 13F capture ----------------------------------------
+    # Hours between checks of every watched fund's EDGAR submissions index
+    # for a newly filed 13F-HR; a new book is recorded once into the
+    # append-only store the moment it is seen, which is what keeps the
+    # Hedge Fund Viewer's Historical tab current without a button press.
+    # Zero switches the clock off; /thesis/fund_sweep still runs on demand.
+    fund_sweep_interval_hours: float = 24.0
 
 
 @lru_cache

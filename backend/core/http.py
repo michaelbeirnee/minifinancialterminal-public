@@ -53,6 +53,11 @@ _THROTTLE: Dict[str, float] = {
     # A congressional sweep opens one document per filing; the Senate's search
     # service is small and there is no hurry.
     "efdsearch.senate.gov": 0.4,
+    # Google Trends' unofficial API 429s bursty clients; its token handshake
+    # is two calls, so keep consecutive ones well apart.
+    "trends.google.com": 2.0,
+    # GDELT states its limit outright: one request every five seconds.
+    "api.gdeltproject.org": 5.0,
 }
 _last_call: Dict[str, float] = {}
 _throttle_lock = threading.Lock()
@@ -89,13 +94,23 @@ def fetch(
     headers: Optional[Mapping[str, str]] = None,
     method: str = "GET",
     json_body: Any = None,
+    form: Optional[Mapping[str, Any]] = None,
     ttl: Optional[int] = None,
     retries: int = 3,
     use_cache: bool = True,
 ) -> bytes:
-    """Return the raw body for a request, served from cache when fresh."""
+    """Return the raw body for a request, served from cache when fresh.
+
+    ``form`` sends an ``application/x-www-form-urlencoded`` body — the shape
+    WordPress admin-ajax endpoints insist on ($_POST, not JSON).
+    """
     params = {k: v for k, v in (params or {}).items() if v is not None}
-    key = cache.make_key("http", method, url, sorted(params.items()), json_body)
+    form = {k: v for k, v in (form or {}).items() if v is not None}
+    # Form-less calls keep the historical key shape so the existing cache stays warm.
+    key = (cache.make_key("http", method, url, sorted(params.items()), json_body,
+                          sorted(form.items()))
+           if form else
+           cache.make_key("http", method, url, sorted(params.items()), json_body))
 
     if use_cache:
         hit = cache.get(key, ttl=ttl)
@@ -115,7 +130,8 @@ def fetch(
             # `params={}` would *replace* a query string already present in the
             # URL, so only pass it through when there is something to add.
             resp = client.request(
-                method, url, params=params or None, headers=headers, json=json_body
+                method, url, params=params or None, headers=headers,
+                json=json_body, data=form or None,
             )
         except httpx.HTTPError as exc:
             last_error = f"{type(exc).__name__}: {exc}"

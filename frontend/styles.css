@@ -194,6 +194,9 @@ table{width:100%;border-collapse:collapse;font-size:12.5px}
 th,td{padding:8px 10px;border-bottom:1px solid var(--line);text-align:right;white-space:nowrap}
 th:first-child,td:first-child{text-align:left}
 th{color:var(--muted);font-weight:600;letter-spacing:.5px}
+/* Definition tables (a KEY panel): prose wraps left, terms stay one line. */
+.keytable td{text-align:left;white-space:normal;line-height:1.55;color:var(--soft)}
+.keytable td:first-child{white-space:nowrap;vertical-align:top;width:1%}
 td a{color:var(--blue);text-decoration:none}
 .pos{color:var(--green)} .neg{color:var(--red)}
 td.pos,.v.pos{color:var(--green)} td.neg,.v.neg{color:var(--red)}
@@ -1369,3 +1372,19 @@ dialog.sim-dialog{width:min(1180px,calc(100vw - 32px))}
 .thf-bar .track .fill{position:absolute;top:2px;bottom:2px;border-radius:3px}
 .thf-bar .val{font-size:12px;color:var(--muted);text-align:right;white-space:nowrap}
 .thf-bar.insig .track .fill{opacity:.35}
+
+/* ---- Level 2 order book (stock → Advanced rail) ---- */
+.l2{display:flex;flex-direction:column;gap:6px}
+.l2-side{display:flex;flex-direction:column;gap:1px}
+.l2-row{position:relative;display:flex;justify-content:space-between;gap:12px;padding:2px 8px;overflow:hidden;border-radius:3px}
+.l2-bar{position:absolute;top:0;right:0;bottom:0;opacity:.13;pointer-events:none}
+.l2-row.bid .l2-bar{background:var(--green)}
+.l2-row.ask .l2-bar{background:var(--red)}
+.l2-row.bid .l2-price{color:var(--green)}
+.l2-row.ask .l2-price{color:var(--red)}
+.l2-price,.l2-size{position:relative;font-size:12px}
+.l2-size{color:var(--soft)}
+.l2-mid{text-align:center;font-size:11px;color:var(--muted);padding:3px 0;border-top:1px solid var(--line);border-bottom:1px solid var(--line)}
+.l2-imb{height:4px;border-radius:2px;background:rgba(255,80,0,.35);overflow:hidden;margin-top:2px}
+.l2-imb-bid{display:block;height:100%;background:var(--green)}
+.l2-meta{display:flex;justify-content:space-between;font-size:10px;color:var(--muted);margin-top:2px}

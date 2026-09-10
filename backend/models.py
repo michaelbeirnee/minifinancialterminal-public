@@ -928,3 +928,34 @@ class ValuationModel(Base):
     updated_at: Mapped[datetime] = mapped_column(DateTime, default=_utcnow, onupdate=_utcnow)
 
     user: Mapped[User] = relationship(back_populates="valuation_models")
+
+
+class StrategyItem(Base):
+    """One thing filed inside a saved strategy — the folder metaphor as a row.
+
+    A strategy (a ``SavedCommand``) is the screen; what working the screen
+    produces over time — theses, for now — accumulates inside it the way
+    documents accumulate in a folder. ``kind`` names the shelf so other
+    objects can be filed later without a second table, and ``ref_id`` points
+    into that kind's own table. The reference is resolved at read time on
+    purpose: a renamed or broken thesis shows its current state in the
+    folder, never a stale copy.
+    """
+
+    __tablename__ = "strategy_items"
+    __table_args__ = (
+        UniqueConstraint("saved_command_id", "kind", "ref_id",
+                         name="uq_strategy_items_folder_kind_ref"),
+    )
+
+    id: Mapped[int] = mapped_column(Integer, primary_key=True)
+    user_id: Mapped[int] = mapped_column(
+        ForeignKey("users.id", ondelete="CASCADE"), index=True, nullable=False
+    )
+    saved_command_id: Mapped[int] = mapped_column(
+        ForeignKey("saved_commands.id", ondelete="CASCADE"), index=True, nullable=False
+    )
+    kind: Mapped[str] = mapped_column(String(32), default="thesis", nullable=False)
+    ref_id: Mapped[int] = mapped_column(Integer, nullable=False)
+    note: Mapped[Optional[str]] = mapped_column(Text, nullable=True)
+    created_at: Mapped[datetime] = mapped_column(DateTime, default=_utcnow)

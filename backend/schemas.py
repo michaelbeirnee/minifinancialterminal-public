@@ -105,6 +105,14 @@ class SavedCommandOut(BaseModel):
     model_config = ORM
 
 
+class StrategyItemCreate(BaseModel):
+    """File one object inside a saved strategy. Only theses so far."""
+
+    kind: str = Field(default="thesis", max_length=32)
+    ref_id: int
+    note: Optional[str] = None
+
+
 class SavedResultCreate(BaseModel):
     name: str = Field(min_length=1, max_length=128)
     command_path: str = Field(min_length=1, max_length=255)

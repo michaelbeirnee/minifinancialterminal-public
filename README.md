@@ -58,6 +58,7 @@ appears in every one of them with no extra wiring.
 | **crypto** | 6 | prices, ranked market table, global dominance, categories, coin universe |
 | **thesis** | 23 | separate stock and sector thesis generators; 17 candidate funnels — insider and congressional clusters, two valuation screens, high growth, quality, free cash flow yield, margin expansion, balance-sheet stress, momentum, dividend growth, estimate revisions, crowded shorts, price dislocations, propagation along disclosed supply-chain links, cointegrated-pair dislocations restricted to those same links, and the market-wide accrual flags from `/flagged` — plus sector rotation, issuer-level detail, and the graded signal log with per-family base rates |
 | **currency** | 4 | pairs, history, ECB reference rates, cross-rate snapshots |
+| **altdata** | 30 | free alternative data: daily Wikipedia pageviews per article with a canonical-title lookup (retail attention), Google Trends interest over time (the unofficial pytrends endpoint, throttled and best-effort), open-role counts from public Greenhouse/Lever job boards (per-company hiring momentum); the physical-economy nowcasts — daily TSA checkpoint throughput vs the same weekday last year, AAR weekly rail carloads/intermodal parsed from the releases with the commodity movers, Port of LA monthly TEUs, California WARN layoff notices, ERCOT/CAISO 5-minute load and fuel mix, active NWS weather alerts, USDA weekly crop condition (free `MFT_NASS_API_KEY`); and the digital-attention reads — GDELT global news volume and tone by query, Hacker News mentions over time via Algolia, live Steam player counts mapped to listed publishers, GitHub stars and release cadence for dev-tool repos (optional `MFT_GITHUB_TOKEN`), Cloudflare Radar domain-traffic ranks (free `MFT_CLOUDFLARE_API_TOKEN`), and Stocktwits symbol streams with the crowd's bull/bear tags (Reddit's public JSON now requires a registered OAuth app, so it is deliberately absent); and the macro nowcast layer — Cleveland Fed daily CPI/PCE nowcasts, Atlanta Fed GDPNow via FRED, daily Treasury withheld income/FICA taxes as a wage-bill nowcast, Redfin's national market tracker and Zillow ZHVI/ZORI per metro, Indeed Hiring Lab's daily job-postings index, AISI weekly raw steel, UN Comtrade's keyless preview (newest filed month per reporter), and EU grid load via ENTSO-E (free `MFT_ENTSOE_API_KEY`); plus the political-money board — USAspending federal contract awards and quarterly obligation trends per recipient (headlined on the latest complete fiscal quarter) and Senate LDA lobbying filings per client — all served on the pop-out Alt Data sheet at `/altdata` |
 | **news** | 5 | company headlines; a newswire tape merged from ~290 feeds in 20 desks (market wires, business, economy, policy and the international press by default; energy, healthcare, tech, real estate, commodities, FX, crypto, opinion and more on request); topic search; feed and desk catalogues |
 | **calendar** | 3 | earnings, ex-dividend and payment dates, splits, IPOs, macro releases, FOMC decisions and minutes, and Fed speeches and testimony normalised onto one dated row shape and filterable by type, symbol and size; a ranked, region-filterable economic calendar; and the event-type catalogue, which also names the types no free source can fill |
 | **sentiment** | 5 | lexicon-scored news sentiment: market-wide mood, all 11 GICS sectors, per-ticker summaries, story-by-story scores, historical weekly series rebuilt from the Google News archive (feeds the `news_sentiment` backtest strategy — sector ETFs like XLE trade their sector's news) |
@@ -87,6 +88,7 @@ appears in every one of them with no extra wiring.
 | **Stooq · Cboe · Nasdaq · Wikipedia · multpl** | backup prices, delayed option chains, calendars, index membership, CAPE | none |
 | **CoinGecko** | crypto prices, market caps, dominance | none |
 | **Alpaca Markets** | live trades *and* bid/ask over the free IEX feed — the one optional source behind the live layer | free key, optional |
+| **Robinhood** | Nasdaq TotalView Level 2 order book — the depth ladder on the stock page's Advanced view (`/equity/price/pricebook`). The one provider that rides a personal login rather than a key: it needs *your* Robinhood Gold account, via a one-time `python -m backend.providers.robinhood` | your Gold login, optional |
 | **EIA · BLS** | energy reports, labour & price statistics | EIA needs a free key |
 | **RSS newswires** | ~290 feeds in 20 desks — Bloomberg, FT, NYT, Economist, CNBC, MarketWatch, Yahoo, Fortune, Forbes, Fox Business, CBS/NBC/ABC business desks, Benzinga, TheStreet, Nasdaq, Seeking Alpha; the Fed, ECB, BoE, BoJ, BoC, RBA, RBNZ, Riksbank, RBI and BIS central-banker speeches; SEC, CFTC, OCC, CFPB, FTC, DOJ, FCA, HM Treasury, USTR, WTO, the Federal Register; BEA, Census, ONS; Nikkei, SCMP, Economic Times, Livemint, Straits Times, Financial Post, SMH, DW, France 24, Sky, City A.M.; sector trades from Rigzone, Mining.com and FreightWaves to STAT, Endpoints, HousingWire, TechCrunch and CoinDesk; and ~30 economics blogs and newsletters — plus Reuters, WSJ, Barron's, Nikkei Asia and Kitco via Google News RSS search. Every feed is checked to parse *and* to be current when added | none |
 
@@ -227,6 +229,8 @@ docker exec -it 5milliondollars python -m cli.terminal
 | **Live prices** | One upstream socket per provider fanned out to any number of Server-Sent-Events readers at `/api/stream/quotes`. Yahoo's public streamer by default (key-free, last price for stocks, ETFs, indices, futures, FX, crypto); Alpaca's free IEX feed when keys are set (licensed trades and bid/ask). The tape, the Markets board and the workspace boxes move on their own; `/equity/price/live` is the same feed as a command. See [docs/live-streaming.md](docs/live-streaming.md). |
 | **Playground** | A persistent per-user Python kernel behind the UI: `mft` preloaded with every command, `live_ticks()` collecting the real-time tape, numpy/pandas/scipy/statsmodels/scikit-learn importable, `show()`/`chart()` rendering tables and charts, variables surviving between runs. Runs code as the server user, so it follows `MFT_DEBUG`: on locally, off on a deployment unless `MFT_PLAYGROUND_ENABLED=true`. See [docs/playground.md](docs/playground.md). |
 | **Paper trading** | One `Strategy` interface (`on_tick`/`on_bar`/`on_fill`), two feeds: `POST /api/trading/replay` runs it over history — or over bars built from your own recorded ticks — and a live session runs the identical code against the stream, through the same risk gate (notional/gross/loss caps, stale-data refusal, kill switch) and the same paper OMS (explicit order states, next-event fills, spread-aware). Execution is internal by default, or routed to **Alpaca's paper-trading account** when its keys are set — a real venue's fills, reconciled against the local book, hard-limited in code to `paper-api.alpaca.markets`. The parity is tested, not asserted. See [docs/paper-trading.md](docs/paper-trading.md). |
+| **Notebook & VS Code tabs** | JupyterLab and Visual Studio Code (`code serve-web`) embedded in the terminal as tabs. The API starts each as a real local server on demand — Jupyter on port 8890 behind a per-start random token with the repo as its root and a **Python (MFT .venv)** kernel that imports `backend.*` directly (`notebooks/welcome.ipynb` shows the pattern), VS Code on port 8891 bound to 127.0.0.1 and opened on the repo. Servers deliberately outlive API restarts (a restarted API re-adopts them); Stop in the tab shuts them down. Requires JupyterLab / the VS Code CLI on the machine, and follows `MFT_DEBUG` like the playground: on locally, off deployed unless `MFT_LAB_ENABLED=true`. |
+| **Library** | A file shelf for research artifacts at `/api/library/*` and the Library tab: list, preview, save, download and delete files under `library/` and `notebooks/` — deliberately the same repo tree the embedded JupyterLab and VS Code edit, so a file saved here is already in their browsers and runs against the full data layer (`mft` on the venv kernel). “Save to Library” on any Past tests run snapshots it as files: a JSON with params, metrics **and the re-run equity curve** (pandas-ready) plus the HTML tearsheet. New-file templates arrive pre-wired to `mft`. Paths are locked to the two roots — anything else is refused. |
 | **Tick recorder** | A stream-hub subscriber that writes every live tick to date-partitioned Parquet under `tick_store/`, flushed on a rows/seconds cadence and swept clean on stop. `MFT_RECORD_SYMBOLS` records from boot; `/equity/price/ticks` reads it back, and DuckDB scans it at scale — `/equity/price/bars_from_ticks` (OHLC bars of any width from your own tape), `/equity/price/tick_stats`, and `tick_db()` in the Playground for free-form SQL. Free real-time data is ephemeral — this is how it becomes owned history. |
 
 ---
@@ -318,11 +322,13 @@ sources     the menu of funnels; insider was the first, not the only
               /arbitrage/share_class_spread — one issuer, two classes; premium vs its own history
               /thesis/sector_rotation    — 11 sector ETFs ranked by 3m return vs SPY
               /thesis/factor_investing   — residual alpha the style factors cannot explain
+              /thesis/value_spread       — Asness's value spread: expensive tercile over cheap
+              /thesis/quantitative_momentum — Gray & Vogel: 12-2 winners, smoothest paths kept
 ```
 
 Fifteen of those are stock funnels; `Source.universe` splits the rest across
-the sector, factor and arbitrage generator tabs, and `GET /triage/sources?
-universe=stocks` is what each tab reads. The frontend renders whatever that
+the sector, factor, momentum and arbitrage generator tabs, and `GET
+/triage/sources?universe=stocks` is what each tab reads. The frontend renders whatever that
 endpoint describes, so registering the twentieth needs no frontend change.
 
 **Two of them select on an edge rather than a node.** Every other funnel here
@@ -367,6 +373,18 @@ premium, out of sample, emitting `stretched` and `compressed` readings with the
 cheap leg as the candidate. No conversion right forces any of these spreads
 closed, so every card and warning says what a z-score here is: a spread to
 explain, not a convergence trade.
+
+**The momentum tab restates a book.** `/thesis/quantitative_momentum`
+(`universe="momentum"`) runs Gray & Vogel's *Quantitative Momentum*
+construction on an index: the 12-2 return — twelve months back to one month
+back, the freshest month excluded because it tends to reverse — ranks the
+universe, the top decile is kept, and the frog-in-the-pan measure —
+sign(return) × (%down-days − %up-days) — keeps the half whose run came from many
+small days rather than a few jumps, because continuous information diffuses
+slowly and discrete jumps get repriced at once. The result says when the
+book's Feb/May/Aug/Nov rebalance window next falls, and `include_choppy`
+emits the names the quality cut removed, so the signal log can grade the cut
+itself rather than take the book's word for it.
 
 ```
 
@@ -779,6 +797,9 @@ Environment variables, prefixed `MFT_` (see `backend/config.py`):
 | `MFT_IDEA_SWEEP_INTERVAL_HOURS` | `24` | Hours between deterministic eligible-funnel sweeps. `0` disables the clock; model triage is never automatic. |
 | `MFT_PLAYGROUND_ENABLED` | unset | The Python playground. Unset follows `MFT_DEBUG` (on locally, off deployed). It executes code as the server user — enable on a public host only deliberately. |
 | `MFT_PLAYGROUND_TIMEOUT_SECONDS` | `120` | Wall-clock ceiling per playground run; exceeding it kills the kernel. |
+| `MFT_LAB_ENABLED` | unset | The embedded Notebook / VS Code tabs. Unset follows `MFT_DEBUG` (on locally, off deployed). They run servers as the API's user — enable on a public host only deliberately. |
+| `MFT_LAB_JUPYTER_PORT` | `8890` | Local port the embedded JupyterLab serves on. |
+| `MFT_LAB_VSCODE_PORT` | `8891` | Local port the embedded VS Code (`code serve-web`) serves on. |
 | `MFT_RECORD_SYMBOLS` | unset | Comma-separated tickers the tick recorder starts writing at boot. Empty = recorder idles until started from the API/UI. |
 | `MFT_TICK_STORE_DIR` | `tick_store/` | Where recorded ticks live (date-partitioned Parquet). Deliberately not under the clearable cache. |
 | `MFT_GRADING_BATCH_SIZE` | `500` | Events examined per sweep; grading is incremental. |

@@ -369,6 +369,26 @@ PARAM_DOCS: Dict[str, str] = {
     "favorites_only": "Return only favourites.",
     "title": "Chart title.",
     "name": "Which named dataset to return — the command doc lists the options.",
+    # /altdata parameters.
+    "pages": "Wikipedia article titles, |-separated (canonical names like 'Tesla, Inc.', not tickers).",
+    "terms": "Google Trends search terms, comma-separated, at most 5 per query.",
+    "timeframe": "Google Trends window, in its own notation — e.g. 'now 7-d', 'today 3-m', 'today 12-m'.",
+    "geo": "Two-letter country code to restrict a query; empty means worldwide.",
+    "board": "Careers-page slug — the last path segment of boards.greenhouse.io/<slug> or jobs.lever.co/<slug>.",
+    "area": "Two-letter state (or marine area) code, e.g. TX.",
+    "view": "Nowcast horizon: month (MoM %), quarter (annualized) or year (YoY %).",
+    "region": "Region name as the source spells it — 'United States' or a metro like 'Austin, TX'.",
+    "reporter": "Reporting country: a name (korea, china, germany, …) or numeric UN country code.",
+    "flow": "Trade direction: X exports, M imports.",
+    "zone": "EU bidding zone for ENTSO-E: DE, FR, ES, IT, NL or PL.",
+    "timespan": "GDELT look-back in its own units: 24h, 1w, 1m, 3m or 1y.",
+    "days": "Calendar-day look-back window.",
+    "repos": "GitHub repositories as owner/repo, comma-separated.",
+    "domains": "Domain names, comma-separated (e.g. openai.com).",
+    "date_range": "Cloudflare Radar range token: 7d, 14d, 28d, 12w, 24w or 52w.",
+    "recipient": "Company name to match against federal award recipients, e.g. 'lockheed martin'.",
+    "client": "Company name as it appears on lobbying filings, e.g. 'nvidia'.",
+    "months": "Calendar-month look-back window.",
 }
 
 # Sample values used to build the runnable example for each command.

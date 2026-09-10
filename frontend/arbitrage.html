@@ -1,0 +1,103 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1" />
+  <title>MFT — Arbitrage</title>
+  <link href="https://fonts.googleapis.com/css2?family=IBM+Plex+Sans:wght@400;500;600;700&family=IBM+Plex+Mono:wght@400;500;600&display=swap" rel="stylesheet" />
+  <link rel="stylesheet" href="/static/styles.css" />
+  <style>
+    /* The terminal's sidebar styles a <button>; this sheet also navigates
+       with plain links, which need the same dress. */
+    a.navbtn{display:block;text-decoration:none}
+  </style>
+</head>
+<body>
+  <!-- The arbitrage sheet: a standalone page next to the terminal, sharing
+       its stylesheet and its localStorage session but none of its JS. -->
+  <div class="terminal">
+    <header class="topbar">
+      <div class="brand-mark"></div>
+      <div class="brand-block">
+        <div class="brand">MFT</div>
+        <div class="brand-sub">ARBITRAGE</div>
+      </div>
+      <span class="spacer"></span>
+      <span id="who" class="who"></span>
+      <a href="/" class="ghost" style="text-decoration:none">Back to terminal</a>
+    </header>
+
+    <div class="shell">
+    <nav class="sidebar" aria-label="Sections">
+      <div class="nav-group" data-group="TERMINAL">
+        <div class="nav-group-label">TERMINAL</div>
+        <div class="nav-items">
+          <a class="navbtn" href="/">← Back to terminal</a>
+          <a class="navbtn" href="/#market">Markets</a>
+          <a class="navbtn" href="/#thesis">Thesis — Stocks</a>
+          <a class="navbtn" href="/#screener">Screener</a>
+          <a class="navbtn" href="/#portfolio">Portfolio</a>
+        </div>
+      </div>
+      <div class="nav-group" data-group="ON THIS SHEET">
+        <div class="nav-group-label">ON THIS SHEET</div>
+        <div class="nav-items">
+          <button class="navbtn active" data-arb-sec="arb-sec-cands">Spread candidates</button>
+          <button class="navbtn" data-arb-sec="arb-sec-triage">AI triage</button>
+          <button class="navbtn" data-arb-sec="arb-sec-theses">My theses</button>
+        </div>
+      </div>
+    </nav>
+    <main class="content"><div class="container">
+
+      <h1>Arbitrage</h1>
+      <p class="lede" style="max-width:680px">Relative-value spreads with a stated reason to exist — two share classes
+        of one issuer, or two companies whose relationship is disclosed in an SEC filing —
+        measured against their own history. Nothing here is risk-free arbitrage: no mechanism
+        forces any of these spreads closed, so a dislocation is a queue of spreads to explain,
+        never a convergence trade.</p>
+
+      <div class="panel" id="arb-sec-cands">
+        <div class="panel-h">SPREAD CANDIDATES
+          <span id="arb-cand-note" class="panel-note">loading arbitrage idea sources…</span>
+        </div>
+        <div class="row">
+          <select id="arb-source"></select>
+          <button id="arb-run" class="primary">Scan the spreads</button>
+        </div>
+        <div class="row" id="arb-params"></div>
+        <div id="arb-cand-warn"></div>
+        <div id="arb-cands" class="tablewrap"><div class="empty">Choose an arbitrage idea source,
+          then press “Scan the spreads”. The share-class scan is quick; the disclosed-link pair
+          funnel reads EDGAR and can take minutes on a cold cache.</div></div>
+        <div class="hintline">Click a row to open that symbol in the terminal.</div>
+      </div>
+
+      <div class="panel" id="arb-sec-triage">
+        <div class="panel-h">AI TRIAGE — DISLOCATION OR REGIME CHANGE?
+          <span class="panel-note">one model call over the candidates · must say why the spread moved and what would show it re-rated for good</span>
+        </div>
+        <div class="row">
+          <button id="arb-triage-run" class="primary" disabled>Triage the candidates</button>
+          <span id="arb-triage-note" class="panel-note" style="margin-left:0">checking availability…</span>
+        </div>
+        <div id="arb-triage"></div>
+      </div>
+
+      <div class="panel" id="arb-sec-theses">
+        <div class="panel-h">MY ARBITRAGE THESES
+          <span class="panel-note">drafts retain the source, both legs, frozen evidence and live falsifiers</span>
+          <button id="arb-refresh" class="ghost panel-btn">Refresh</button>
+        </div>
+        <div id="arb-msg" class="msg"></div>
+        <div id="arb-list" class="tablewrap"><div class="empty">No arbitrage theses yet.</div></div>
+      </div>
+
+    </div></main>
+    </div><!-- /shell -->
+    <footer class="statusbar"><span id="status">READY</span></footer>
+  </div>
+
+  <script src="/static/arbitrage.js"></script>
+</body>
+</html>

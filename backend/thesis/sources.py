@@ -65,15 +65,19 @@ LINK_PROPAGATION = "link_propagation"
 PAIR_DISLOCATION = "pair_dislocation"
 SHARE_CLASS_SPREAD = "share_class_spread"
 FACTOR_INVESTING = "factor_investing"
+VALUE_SPREAD = "value_spread"
+QUANTITATIVE_MOMENTUM = "quantitative_momentum"
 
 STOCK_UNIVERSE = "stocks"
 SECTOR_UNIVERSE = "sectors"
 FACTOR_UNIVERSE = "factors"
+MOMENTUM_UNIVERSE = "momentum"
 ARBITRAGE_UNIVERSE = "arbitrage"
 
 #: Every generator tab, in display order. Endpoints validate against this so
 #: a new tab is one registry edit rather than one per route.
-UNIVERSES = (STOCK_UNIVERSE, SECTOR_UNIVERSE, FACTOR_UNIVERSE, ARBITRAGE_UNIVERSE)
+UNIVERSES = (STOCK_UNIVERSE, SECTOR_UNIVERSE, FACTOR_UNIVERSE,
+             MOMENTUM_UNIVERSE, ARBITRAGE_UNIVERSE)
 
 _TRUE = {"1", "true", "yes", "on", "y", "t"}
 
@@ -92,6 +96,9 @@ class Param:
     low: Optional[float] = None
     high: Optional[float] = None
     help: str = ""
+    #: For a "str" param whose valid values are enumerable: the clamp, and the
+    #: frontend's cue to render a picker instead of a text box.
+    choices: Optional[Tuple[str, ...]] = None
 
     def coerce(self, raw: Any) -> Any:
         """Parse and clamp one value; unparseable input falls back to the default.
@@ -109,7 +116,14 @@ class Param:
             if self.kind == "bool":
                 return raw if isinstance(raw, bool) else str(raw).strip().lower() in _TRUE
             if self.kind == "str":
-                return str(raw).strip()
+                value = str(raw).strip()
+                if not self.choices:
+                    return value
+                if value in self.choices:
+                    return value
+                # A shouted "SP900" is a value the caller plainly meant.
+                lowered = value.lower()
+                return lowered if lowered in self.choices else self.default
             value = float(raw)
         except (TypeError, ValueError):
             return self.default
@@ -123,7 +137,8 @@ class Param:
 
     def describe(self) -> Dict[str, Any]:
         return {"kind": self.kind, "default": self.default, "min": self.low,
-                "max": self.high, "help": self.help}
+                "max": self.high, "help": self.help,
+                "choices": list(self.choices) if self.choices else None}
 
 
 @dataclass(frozen=True)
@@ -1553,6 +1568,212 @@ register(Source(
         "min_alpha_tstat": Param("float", 2.0, 0.5, 6.0,
                                  "Alpha t-statistic magnitude required to emit "
                                  "a row."),
+        "limit": Param("int", 20, 1, 40, "Maximum candidate cards to send to triage."),
+    },
+))
+
+
+def _value_spread_detail(row: Mapping[str, Any]) -> List[str]:
+    """This name's place in the sort, then the spread that is the actual thesis.
+
+    The second line repeats on every card by construction — the spread is a
+    property of the cross-section, not of any row — and that repetition is the
+    point: a card read alone must still carry the only number the funnel
+    exists to measure.
+    """
+    rank = row.get("value_rank")
+    spread = row.get("spread_composite")
+    pctl = row.get("spread_percentile")
+    return [
+        "  sort: {} leg · composite value rank {} (1.00 is cheapest) · "
+        "P/B {} · trailing P/E {} · forward P/E {}".format(
+            "cheap" if row.get("family") == "cheap_leg" else "expensive",
+            "{:.2f}".format(rank) if isinstance(rank, (int, float)) else "n/a",
+            _multiple(row.get("price_to_book")), _multiple(row.get("pe_ratio")),
+            _multiple(row.get("forward_pe"))),
+        "  spread context: expensive tercile pays {} the cheap tercile's "
+        "multiples · percentile {} of the reconstructed lookback · this name: "
+        "1y price {} · revenue growth {} · EPS growth {}".format(
+            "{:.2f}x".format(spread) if isinstance(spread, (int, float)) else "n/a",
+            _percent(pctl) if isinstance(pctl, (int, float)) else "n/a",
+            _percent(row.get("one_year_change"), signed=True),
+            _percent(row.get("revenue_growth"), signed=True),
+            _percent(row.get("eps_growth"), signed=True)),
+    ]
+
+
+register(Source(
+    name=VALUE_SPREAD,
+    automatic=True,
+    label="Value spread (Asness)",
+    scope=(
+        "The largest US listings ranked on a composite of book-to-price and "
+        "trailing and forward earnings yield, each name against its own "
+        "sector, then split into terciles. The funnel measures Cliff Asness's "
+        "value spread — how many times the expensive tercile's median "
+        "multiples the market pays over the cheap tercile's — against a "
+        "price-reconstructed history of the same universe, and queues the "
+        "deepest names of both legs, because the value factor is a long-short "
+        "and either leg can be the wrong one. Direction-neutral per name."
+    ),
+    command="/thesis/value_spread",
+    artifact_rule=(
+        "The spread is a description of prices, and every use Asness makes of "
+        "it comes wrapped in warnings this funnel inherits. Five ways it is "
+        "wrong. (1) A wide spread is not a timer: it was wide in 1997 and "
+        "widened for three more years, wide in 2018 and wider through 2020, "
+        "and Asness's own conclusion is that timing it is a 'venial sin' to "
+        "be committed in small doses — never promote 'the spread is wide' "
+        "into 'now'. (2) The history here is price-reconstructed with "
+        "today's per-share fundamentals and today's membership held fixed, "
+        "so the percentile is a short-window, survivorship-tinted read — a "
+        "reading wide against this lookback is not 'tech-bubble wide', which "
+        "AQR measures against five decades of point-in-time books. (3) The "
+        "spread is only evidence if the fundamental gap did not widen with "
+        "it: if the expensive tercile's growth and profitability pulled away "
+        "from the cheap tercile's, the market is paying more for more, and "
+        "the cards' growth fields are provider trailing numbers, not that "
+        "verification. (4) Sector-neutral ranks reduce composition artifacts "
+        "and do not remove them — buybacks and write-offs distort book "
+        "value, losses drop names from the earnings measures entirely, and "
+        "the cheap tercile is structurally tilted toward financials and "
+        "cyclicals whose multiples are low in every regime. (5) A single "
+        "name drawn from a factor leg is not the factor trade: the spread "
+        "speaks to a diversified long-short held for years, any one cheap "
+        "stock is usually cheap for a reason, and promoting one symbol "
+        "because 'value is cheap' is exactly the category error the "
+        "diversification exists to avoid. Name the mechanism at the company "
+        "level or decline; the spread alone never promotes a name."
+    ),
+    detail=_value_spread_detail,
+    universe=FACTOR_UNIVERSE,
+    disclaimer=(
+        "The value spread is expected-return context for a diversified "
+        "long-short factor portfolio over years, not a signal about any "
+        "single listing over any quarter. Its history here holds today's "
+        "fundamentals and membership fixed and lets only prices move, so the "
+        "percentile understates how wrong the comparison can be."
+    ),
+    params={
+        "universe_size": Param(
+            "int", 200, 50, 250,
+            "How many of the largest US listings form the cross-section."),
+        "min_market_cap_bn": Param(
+            "float", 2.0, 0.1, 1000.0,
+            "Minimum market capitalisation, in USD billions."),
+        "lookback_days": Param(
+            "int", 1095, 365, 2500,
+            "Calendar days of daily prices the spread history is "
+            "reconstructed over."),
+        "breakpoint_pct": Param(
+            "float", 30.0, 10.0, 40.0,
+            "Width of each leg, in percent of the ranked universe; 30 is the "
+            "Fama-French convention Asness reports."),
+        "sector_neutral": Param(
+            "bool", True, None, None,
+            "Rank each name against its own sector rather than the whole "
+            "universe — AQR's adjustment for structurally cheap industries."),
+        "limit": Param("int", 20, 1, 40, "Maximum candidate cards to send to triage."),
+    },
+))
+
+
+def _quant_momentum_detail(row: Mapping[str, Any]) -> List[str]:
+    """The run the ranking selected on, then the path that qualified it.
+
+    The second line is the funnel's whole contribution over a plain momentum
+    screen: two names with the same 12-2 return part company on how they got
+    there, and the FIP number is the measurement of that difference.
+    """
+    fip = row.get("fip")
+    return [
+        "  momentum: 12-2 {} · rank {} of the universe · skipped month {}".format(
+            _percent(row.get("momentum_12_2"), signed=True),
+            _percent(row.get("momentum_rank")),
+            _percent(row.get("skipped_month"), signed=True)),
+        "  path: {} up days vs {} down · FIP {} ({}) · cap {}".format(
+            _percent(row.get("positive_days")),
+            _percent(row.get("negative_days")),
+            "{:+.3f}".format(fip) if isinstance(fip, (int, float)) else "n/a",
+            "smooth" if row.get("family") == "smooth_momentum" else "choppy",
+            _compact_money(row.get("market_cap"))),
+    ]
+
+
+register(Source(
+    name=QUANTITATIVE_MOMENTUM,
+    automatic=True,
+    label="Quantitative momentum (Gray & Vogel)",
+    scope=(
+        "Constituents of a chosen US index ranked on generic momentum — the "
+        "total return from twelve months back to one month back, the most "
+        "recent month excluded for short-term reversal — with the top of the "
+        "ranking kept and re-ranked on path quality: the frog-in-the-pan "
+        "balance of up days over down days, smoothest first, after Gray and "
+        "Vogel's Quantitative Momentum construction."
+    ),
+    command="/thesis/quantitative_momentum",
+    artifact_rule=(
+        "The book's evidence is portfolio evidence and this card is one name. "
+        "Five ways this funnel is wrong. (1) Every row is here because the "
+        "move already happened: the decades of decile returns behind the "
+        "construction are averages over hundreds of names held "
+        "simultaneously, most of which individually disappointed, so never "
+        "restate the backtest as evidence about one symbol. (2) Relative "
+        "strength is short the rebound by construction — 1932 and 2009 "
+        "handed momentum portfolios drawdowns near half their value in "
+        "months, and a smooth path into a crash is still a crash. (3) FIP "
+        "describes the path, not its cause: continuous diffusion of real "
+        "news and a steady flow into a crowded trade print the same tape, "
+        "and which one this is lives in filings and estimate revisions, not "
+        "in the price series that selected the row. (4) Momentum is the most "
+        "widely harvested anomaly in the market; by the time a daily screen "
+        "sees the ranking, every systematic desk has owned it for months, so "
+        "the marginal edge net of turnover is thin and periodically "
+        "negative. (5) The most recent month is excluded because it tends to "
+        "reverse — the freshest headline sits deliberately outside the "
+        "measurement, so do not recruit it as support for the row. Name what "
+        "changed at the business, whether estimates led the price or "
+        "followed it, and the condition that would mark the trend's end."
+    ),
+    detail=_quant_momentum_detail,
+    universe=MOMENTUM_UNIVERSE,
+    disclaimer=(
+        "This screen restates the construction of Gray and Vogel's "
+        "Quantitative Momentum — 12-2 relative strength, then the smoothest "
+        "paths by the frog-in-the-pan measure. The evidence behind it is "
+        "historical and portfolio-level: quarterly-rebalanced deciles over "
+        "decades, with multi-year stretches of underperformance and "
+        "occasional crashes. A row is a candidate for investigation, never a "
+        "buy signal."
+    ),
+    params={
+        "index": Param("str", "sp500", None, None,
+                       "Universe to rank. sp900 combines the S&P 500 and the "
+                       "S&P 400 — all US large and mid caps, the closest match "
+                       "to the book's own universe.",
+                       choices=("sp500", "sp900", "sp400", "sp600",
+                                "nasdaq100", "dowjones", "russell1000")),
+        "lookback_days": Param(
+            "int", 252, 120, 756,
+            "Trading days in the momentum window, the skip included; 252 is "
+            "the book's twelve months."),
+        "skip_days": Param(
+            "int", 21, 0, 63,
+            "Most recent trading days excluded from the measurement — the "
+            "short-term reversal month."),
+        "momentum_pct": Param(
+            "float", 10.0, 2.0, 50.0,
+            "Share of the universe kept by 12-2 momentum, in percent; 10 is "
+            "the book's top decile."),
+        "quality_pct": Param(
+            "float", 50.0, 10.0, 100.0,
+            "Share of the momentum leg kept after the frog-in-the-pan "
+            "re-rank, smoothest first; 50 is the book's cut."),
+        "include_choppy": Param(
+            "bool", False, None, None,
+            "Also emit the names the quality cut removed, so the log can "
+            "grade smooth against choppy."),
         "limit": Param("int", 20, 1, 40, "Maximum candidate cards to send to triage."),
     },
 ))

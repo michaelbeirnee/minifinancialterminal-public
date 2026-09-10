@@ -22,8 +22,19 @@ a documented key-free path so the platform is fully functional unconfigured.
 | ``spdr``        | full daily holdings for SPDR ETF baskets   | no        |
 | ``thirteenf``   | SEC 13F data sets — every filer's holdings| no        |
 | ``fomc``        | the Fed's own FOMC meeting calendar       | no        |
+| ``attention``   | Wikipedia pageviews, Trends, job boards   | no        |
+| ``physical``    | TSA, AAR rail, Port of LA, WARN, grids,   | one       |
+|                 | NWS weather, USDA crop condition          | (NASS)    |
+| ``digital``     | GDELT, Hacker News, Steam, GitHub,        | one       |
+|                 | Cloudflare Radar, Stocktwits              | (Radar)   |
+| ``consumer``    | Facteus free card panel — brand-level     | no        |
+|                 | spend, YoY growth, category share         |           |
 | ``alpaca``      | live trades and bid/ask, IEX feed (stream)| optional  |
+| ``robinhood``   | Nasdaq TotalView Level 2 order book       | Gold login|
 +-----------------+-------------------------------------------+-----------+
+
+The one exception to "no paid subscription" is ``robinhood``: the library is
+free, but the Level 2 pricebook rides the user's own Robinhood Gold login.
 """
 from __future__ import annotations
 
@@ -75,12 +86,68 @@ PROVIDERS: Dict[str, Dict[str, object]] = {
              "description": "State Street — full daily holdings for every SPDR fund"},
     "federalreserve": {"module": "fomc", "requires_key": False,
                        "description": "Federal Reserve Board — the FOMC meeting calendar"},
+    "wikimedia": {"module": "attention", "requires_key": False,
+                  "description": "Wikimedia REST metrics — daily pageviews per article"},
+    "greenhouse": {"module": "attention", "requires_key": False,
+                   "description": "Public Greenhouse job boards — open roles per company"},
+    "lever": {"module": "attention", "requires_key": False,
+              "description": "Public Lever job boards — open roles per company"},
+    "tsa": {"module": "physical", "requires_key": False,
+            "description": "TSA checkpoint throughput — daily air-travel demand"},
+    "aar": {"module": "physical", "requires_key": False,
+            "description": "AAR weekly rail traffic releases — carloads and intermodal"},
+    "portla": {"module": "physical", "requires_key": False,
+               "description": "Port of Los Angeles monthly container statistics"},
+    "edd": {"module": "physical", "requires_key": False,
+            "description": "California EDD WARN notices — layoff filings"},
+    "ercot": {"module": "physical", "requires_key": False,
+              "description": "ERCOT dashboards — Texas grid load and fuel mix"},
+    "caiso": {"module": "physical", "requires_key": False,
+              "description": "CAISO Today's Outlook — California grid load and fuel mix"},
+    "nws": {"module": "physical", "requires_key": False,
+            "description": "National Weather Service — active alerts"},
+    "nass": {"module": "physical", "requires_key": True,
+             "description": "USDA NASS Quick Stats — weekly crop condition (free key)"},
+    "gdelt": {"module": "digital", "requires_key": False,
+              "description": "GDELT DOC 2.0 — global news volume and tone by query"},
+    "hackernews": {"module": "digital", "requires_key": False,
+                   "description": "Hacker News via Algolia — tech-narrative mentions"},
+    "steam": {"module": "digital", "requires_key": False,
+              "description": "Steam charts — live player counts for gaming names"},
+    "github": {"module": "digital", "requires_key": False,
+               "description": "GitHub repos — stars and release cadence (free token optional)"},
+    "cloudflare": {"module": "digital", "requires_key": True,
+                   "description": "Cloudflare Radar — domain traffic ranks (free token)"},
+    "stocktwits": {"module": "digital", "requires_key": False,
+                   "description": "Stocktwits symbol streams with bull/bear tags"},
+    "facteus": {"module": "consumer", "requires_key": False,
+                "description": "Facteus free brand panel — card-spend trends for ~266 tickers"},
+    "clevelandfed": {"module": "macro_alt", "requires_key": False,
+                     "description": "Cleveland Fed daily inflation nowcasts"},
+    "redfin": {"module": "macro_alt", "requires_key": False,
+               "description": "Redfin Data Center — national housing market tracker"},
+    "zillow": {"module": "macro_alt", "requires_key": False,
+               "description": "Zillow Research — ZHVI home values and ZORI rents"},
+    "indeed": {"module": "macro_alt", "requires_key": False,
+               "description": "Indeed Hiring Lab — daily US job-postings index"},
+    "aisi": {"module": "macro_alt", "requires_key": False,
+             "description": "AISI — weekly US raw steel production"},
+    "comtrade": {"module": "macro_alt", "requires_key": False,
+                 "description": "UN Comtrade public preview — lagged global trade"},
+    "entsoe": {"module": "macro_alt", "requires_key": True,
+               "description": "ENTSO-E transparency — EU grid load (free key)"},
+    "usaspending": {"module": "political", "requires_key": False,
+                    "description": "USAspending.gov — federal contract awards and obligations"},
+    "senatelda": {"module": "political", "requires_key": False,
+                  "description": "Senate LDA — quarterly lobbying filings by client"},
     # Streaming only (backend.stream): Yahoo's streamer rides the ``yahoo``
     # entry above; Alpaca is the one source that wants a key.
     "alpaca": {"module": "stream", "requires_key": True,
                "description": "Alpaca Markets — licensed live trades and bid/ask on the free IEX feed"},
     "local": {"module": "stream", "requires_key": False,
               "description": "The local Parquet tick store — history the recorder wrote down"},
+    "robinhood": {"module": "robinhood", "requires_key": True,
+                  "description": "Robinhood — Nasdaq TotalView Level 2 order book (your own Gold login)"},
 }
 
 

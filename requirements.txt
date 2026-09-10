@@ -37,6 +37,11 @@ websockets>=13
 protobuf>=3.19
 certifi
 
+# Level 2 order book: robin_stocks speaks Robinhood's private API for the
+# Nasdaq TotalView pricebook. The library is free (MIT); the data rides your
+# own Robinhood Gold login — see backend/providers/robinhood.py.
+robin_stocks>=3.4
+
 # Data platform — HTTP client plus HTML/XML parsing for the free providers
 httpx>=0.27
 lxml>=4.9
